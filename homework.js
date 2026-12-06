@@ -1089,24 +1089,18 @@
         if (btn) btn.classList.remove('playing');
     }
 
-    // 合成音兜底（单个音，用于采样缺失的音符）：同样按时值长度演奏，结尾 16 分音符淡出
-    function synthNoteAt(ctx, when, dur, fade, midi, gain, item, h) {
+    // 合成音兜底（单个音，用于采样缺失的音符）
+    function synthNoteAt(ctx, when, dur, midi, gain, item, h) {
         const f = 440 * Math.pow(2, ((midi == null ? 60 : midi) - 69) / 12);
-        const peak = Math.max(0.02, Math.min(0.9, gain));
-        const end = when + dur;
-        const attack = Math.min(0.02, dur / 2);
         const master = ctx.createGain();
+        master.gain.value = Math.max(0.02, Math.min(0.9, gain));
         master.connect(ctx.destination);
-        master.gain.setValueAtTime(0.0001, when);
-        master.gain.exponentialRampToValueAtTime(peak, when + attack);
-        master.gain.setValueAtTime(peak, Math.max(when + attack, end - fade));
-        master.gain.exponentialRampToValueAtTime(0.0001, end);
         const o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = f;
         const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f * 2;
         const g2 = ctx.createGain(); g2.gain.value = 0.22;
         o1.connect(master); o2.connect(g2); g2.connect(master);
         o1.start(when); o2.start(when);
-        o1.stop(end + 0.02); o2.stop(end + 0.02);
+        o1.stop(when + dur + 0.1); o2.stop(when + dur + 0.1);
         item.gain = master;
         item.synth = [o1, o2];
         let pending = 2;
@@ -1152,11 +1146,8 @@
         function scheduleOne(n) {
             if (!n || n.rest || n.midi == null) return;
             const when = startAt + (n.beat || 0) * beatSec;
-            // 严格按时值长度演奏；结尾用 16 分音符时长淡出，形成“断开”感
-            const dur = Math.max(0.05, (n.durBeats || 1) * beatSec);
-            const fade = Math.max(0.01, beatSec / 4);
-            const end = when + dur;
-            const attack = Math.min(0.02, dur / 2);
+            // 按 ×0.92 提前截断，形成音与音之间自然的“断开”感
+            const dur = Math.max(0.08, (n.durBeats || 1) * beatSec * 0.92);
             const note = MC.midiName(n.midi);
             const buf = store[note];
             const item = { when: when, dur: dur, src: null, gain: null, synth: [] };
@@ -1164,9 +1155,10 @@
                 const src = ctx.createBufferSource();
                 const g = ctx.createGain();
                 src.buffer = buf;
+                g.gain.value = gain;
                 src.connect(g);
                 g.connect(ctx.destination);
-                // 采样长度不足时循环延音，保证长时值能持续到结尾
+                // 采样长度不足时循环延音，保证长时值能持续到截断点
                 if (buf.duration > 0 && buf.duration < dur) {
                     src.loop = true;
                     let ls = Math.max(0.02, Math.min(0.6, buf.duration * 0.35));
@@ -1176,12 +1168,8 @@
                     src.loopStart = ls;
                     src.loopEnd = le;
                 }
-                g.gain.setValueAtTime(0.0001, when);
-                g.gain.exponentialRampToValueAtTime(gain, when + attack);
-                g.gain.setValueAtTime(gain, Math.max(when + attack, end - fade));
-                g.gain.exponentialRampToValueAtTime(0.0001, end);
                 src.start(when);
-                try { src.stop(end + 0.03); } catch (e) { }
+                try { src.stop(when + dur + 0.05); } catch (e) { }
                 item.src = src;
                 item.gain = g;
                 src.onended = function () {
@@ -1190,10 +1178,10 @@
                     maybeFinish();
                 };
             } else {
-                synthNoteAt(ctx, when, dur, fade, n.midi, gain, item, h);
+                synthNoteAt(ctx, when, dur, n.midi, gain, item, h);
             }
             h.active.push(item);
-            h.endAt = Math.max(h.endAt, end + 0.03);
+            h.endAt = Math.max(h.endAt, when + dur + 0.05);
         }
 
         function tick() {
