@@ -116,7 +116,15 @@
         rhythmSeq: {},             // qid -> [insertionId]
         rhythmSeqId: 0,
         playHandle: null,
+        a4Handle: null,
         playCounts: {},
+        metronomeOn: false,
+        metronomeBpm: 80,
+        metronomeQid: null,
+        metronomeTimer: null,
+        metronomeCtx: null,
+        metronomeNextTime: 0,
+        metronomeBeat: 0,
         teacherPreview: false,     // 教师查看标准答案
         lastResult: null,
         startedAt: 0
@@ -742,6 +750,8 @@
         const root = $('homework-app');
         if (!root) return;
         stopPlayback();
+        stopStandardA4();
+        stopMetronome();
         state.view = 'list';
         state.assignmentId = null;
         root.innerHTML = renderListView();
@@ -772,6 +782,7 @@
         state.rhythmBars = {};
         state.rhythmSeq = {};
         state.playCounts = {};
+        state.metronomeQid = null;
         state.teacherPreview = false;
         state.startedAt = Date.now();
         state.view = 'detail';
@@ -780,6 +791,7 @@
 
     function backToList() {
         stopPlayback();
+        stopMetronome();
         renderHomeworkHome();
     }
 
@@ -791,6 +803,8 @@
         const root = $('homework-app');
         if (!root) return;
         stopPlayback();
+        stopStandardA4();
+        stopMetronome();
         const a = currentAssignment();
         if (!a) { renderHomeworkHome(); return; }
         const def = currentDef();
@@ -870,7 +884,10 @@
             + '<button class="btn primary hw-submit-btn" onclick="HomeworkApp.submit()">提交作业</button>'
             + '</div>';
 
+        html += '<div id="hw-toolbar" class="hw-toolbar" aria-label="练习工具"></div>';
+
         root.innerHTML = html;
+        renderPracticeToolbar();
         renderCurrentQuestion();
     }
 
@@ -898,6 +915,7 @@
         }
         renderInputArea(parsed, def);
         renderAnswerSummary();
+        updateMetronomeUI();
     }
 
     // 小题 / 拍号 / 调号选择（放在五线谱上方，避免遮挡）
@@ -1044,6 +1062,213 @@
         }
     }
 
+    /* ---------- 浮动练习工具：标准音 A4 / 节拍器 ---------- */
+
+    function currentParsedQuestion() {
+        const a = currentAssignment();
+        const def = currentDef();
+        if (!a || !def) return null;
+        return getParsedQuestion(a.id, def.key);
+    }
+
+    // 节奏/旋律用当前节拍器 BPM 播放；其他题型用谱面 tempo
+    function currentPlaybackTempo(parsed) {
+        const def = currentDef();
+        if (def && (def.input === 'rhythm' || def.input === 'melody')) {
+            return state.metronomeBpm || (parsed && parsed.tempo) || 80;
+        }
+        return (parsed && parsed.tempo) || 80;
+    }
+
+    function stopStandardA4() {
+        if (state.a4Handle) {
+            try { state.a4Handle.stop(); } catch (e) { }
+            state.a4Handle = null;
+        }
+        const btn = $('hw-a4-btn');
+        if (btn) btn.classList.remove('playing');
+    }
+
+    function playStandardA4() {
+        stopStandardA4();
+        try {
+            MC.unlockAudio();
+            // A4 = MIDI 69，1 秒左右；不参与题目播放次数与判分
+            const handle = MC.play([{ beat: 0, durBeats: 1, midi: 69 }], { tempo: 60, timbre: 'piano', gain: 0.6 });
+            const current = handle || null;
+            state.a4Handle = current;
+            const btn = $('hw-a4-btn');
+            if (btn) btn.classList.add('playing');
+            const clear = () => {
+                if (state.a4Handle !== current) return;
+                state.a4Handle = null;
+                if (btn) btn.classList.remove('playing');
+            };
+            if (handle && handle.finished && typeof handle.finished.then === 'function') {
+                handle.finished.then(clear, clear);
+            } else {
+                setTimeout(clear, 1000);
+            }
+        } catch (e) {
+            alert('标准音播放失败：' + (e && e.message ? e.message : e));
+        }
+    }
+
+    // 返回当前题已选拍号，未选返回 0：此时节拍器等分点击，不做小节重音，避免泄露标准拍号
+    function metronomeBeatsPerBar() {
+        const def = currentDef();
+        if (!def || (def.input !== 'rhythm' && def.input !== 'melody')) return 0;
+        const ts = selectedTimeSig(currentQid());
+        if (!ts) return 0;
+        return parseInt(String(ts).split('/')[0], 10) || 0;
+    }
+
+    function scheduleMetronomeClick(ctx, when, accent) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.value = accent ? 1760 : 1175;
+        const level = accent ? 0.22 : 0.12;
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.exponentialRampToValueAtTime(level, when + 0.003);
+        gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.055);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(when);
+        osc.stop(when + 0.07);
+    }
+
+    function metronomeTick() {
+        const ctx = state.metronomeCtx;
+        if (!ctx || !state.metronomeOn) return;
+        // 标签切换 / 离开综合考试页 / 工具栏被移除时自动停，避免后台继续响
+        const page = document.getElementById('comprehensive-exam-page');
+        const hwSec = document.getElementById('exam-homework-section');
+        if (!page || !page.classList.contains('active') || !hwSec || hwSec.style.display === 'none' || !$('hw-metronome-btn')) {
+            stopMetronome();
+            return;
+        }
+        const bpm = Math.max(40, Math.min(208, state.metronomeBpm || 80));
+        const bpb = metronomeBeatsPerBar();
+        while (state.metronomeNextTime < ctx.currentTime + 0.15) {
+            const accent = bpb > 0 && (state.metronomeBeat % bpb === 0);
+            scheduleMetronomeClick(ctx, state.metronomeNextTime, accent);
+            state.metronomeBeat += 1;
+            state.metronomeNextTime += 60 / bpm;
+        }
+    }
+
+    function startMetronome() {
+        if (state.metronomeOn) return;
+        try {
+            MC.unlockAudio();
+            const Ctor = window.AudioContext || window.webkitAudioContext;
+            if (!Ctor) { alert('当前浏览器不支持节拍器音频'); return; }
+            if (!state.metronomeCtx) state.metronomeCtx = new Ctor();
+            if (state.metronomeCtx.state === 'suspended') state.metronomeCtx.resume();
+            state.metronomeOn = true;
+            state.metronomeBeat = 0;
+            state.metronomeNextTime = state.metronomeCtx.currentTime + 0.1;
+            state.metronomeTimer = setInterval(metronomeTick, 25);
+            updateMetronomeUI();
+        } catch (e) {
+            state.metronomeOn = false;
+            alert('节拍器启动失败：' + (e && e.message ? e.message : e));
+        }
+    }
+
+    function stopMetronome() {
+        if (state.metronomeTimer) {
+            clearInterval(state.metronomeTimer);
+            state.metronomeTimer = null;
+        }
+        state.metronomeOn = false;
+        updateMetronomeUI();
+    }
+
+    function toggleMetronome() {
+        if (state.metronomeOn) stopMetronome();
+        else startMetronome();
+    }
+
+    function changeMetronomeBpm(delta) {
+        const next = (state.metronomeBpm || 80) + delta;
+        state.metronomeBpm = Math.max(40, Math.min(208, next));
+        if (state.metronomeOn && state.metronomeCtx) {
+            // 立即按新速度重新起拍，避免旧速度的下一拍已经排队
+            state.metronomeBeat = 0;
+            state.metronomeNextTime = state.metronomeCtx.currentTime + 0.05;
+        }
+        updateMetronomeUI();
+    }
+
+    function resetMetronomePhase() {
+        if (!state.metronomeOn || !state.metronomeCtx) return;
+        state.metronomeBeat = 0;
+        state.metronomeNextTime = state.metronomeCtx.currentTime + 0.05;
+    }
+
+    function updateMetronomeUI() {
+        const btn = $('hw-metronome-btn');
+        const bpmEl = $('hw-metronome-bpm');
+        const tsEl = $('hw-metronome-ts');
+        if (btn) {
+            btn.classList.toggle('active', !!state.metronomeOn);
+            btn.textContent = state.metronomeOn ? '⏹ 节拍器' : '▶ 节拍器';
+            btn.title = state.metronomeOn ? '停止节拍器' : '开始节拍器（速度可调）';
+        }
+        if (bpmEl) bpmEl.textContent = String(Math.round(state.metronomeBpm || 80));
+        if (tsEl) {
+            const ts = selectedTimeSig(currentQid());
+            tsEl.textContent = ts ? ts : '等分';
+            tsEl.title = ts ? '重音按你选择的拍号' : '未选拍号时等分点击，不做小节重音';
+        }
+    }
+
+    function renderPracticeToolbar() {
+        const host = $('hw-toolbar');
+        if (!host) return;
+        const def = currentDef();
+        if (!def) { host.innerHTML = ''; return; }
+
+        const showA4 = def.input === 'pitch' || def.input === 'melody';
+        const showMetronome = def.input === 'rhythm' || def.input === 'melody';
+        if (!showA4 && !showMetronome) { host.innerHTML = ''; return; }
+
+        const qid = currentQid();
+        if (state.metronomeQid !== qid) {
+            stopMetronome();
+            state.metronomeQid = qid;
+            const parsed = currentParsedQuestion();
+            state.metronomeBpm = Math.max(40, Math.min(208, (parsed && parsed.tempo) || 80));
+        }
+
+        let html = '<div class="hw-practice-tools">';
+        if (showA4) {
+            html += '<button id="hw-a4-btn" class="hw-tool-btn hw-a4-btn" title="播放标准音 A4（440Hz，不计入播放次数）">A4</button>';
+        }
+        if (showMetronome) {
+            html += '<div class="hw-metronome-box">'
+                + '<button id="hw-metronome-btn" class="hw-tool-btn hw-metronome-btn" title="开始节拍器（速度可调）">▶ 节拍器</button>'
+                + '<span class="hw-metro-bpm-wrap"><button class="hw-bpm-btn" data-hw-bpm="-5" title="减慢 5 BPM">−</button>'
+                + '<span class="hw-metro-bpm" id="hw-metronome-bpm">' + Math.round(state.metronomeBpm) + '</span>'
+                + '<button class="hw-bpm-btn" data-hw-bpm="5" title="加快 5 BPM">+</button></span>'
+                + '<span class="hw-metro-ts" id="hw-metronome-ts">等分</span>'
+                + '</div>';
+        }
+        html += '</div>';
+        host.innerHTML = html;
+
+        const a4 = $('hw-a4-btn');
+        if (a4) a4.onclick = playStandardA4;
+        const met = $('hw-metronome-btn');
+        if (met) met.onclick = toggleMetronome;
+        host.querySelectorAll('[data-hw-bpm]').forEach(btn => {
+            btn.onclick = function () { changeMetronomeBpm(parseInt(this.getAttribute('data-hw-bpm'), 10) || 0); };
+        });
+        updateMetronomeUI();
+    }
+
     function playCurrent() {
         const a = currentAssignment();
         const def = currentDef();
@@ -1051,10 +1276,13 @@
         const parsed = getParsedQuestion(a.id, def.key);
         if (!parsed) { alert('该题尚未配置 MusicXML 谱例'); return; }
         stopPlayback();
+        stopStandardA4();
         try {
             MC.unlockAudio();
             const handle = MC.play(parsed, {
-                withTonic: def.type === 'melody',
+                // 旋律不再自动补调主音，需要时由学生点浮动 A4 按钮
+                withTonic: false,
+                tempo: currentPlaybackTempo(parsed),
                 timbre: def.timbre || 'piano',
                 gain: 0.5
             });
@@ -1303,6 +1531,8 @@
         if (!def) return;
         const qid = currentQid();
         state.timeSigAnswers[qid] = ts;
+        // 拍号是学生自己选的，节拍器可按此加重音；重新起拍避免相位错位
+        resetMetronomePhase();
         renderCurrentQuestion();
     }
 
@@ -1819,6 +2049,8 @@
         if (unanswered) msg += '\n还有 ' + unanswered + ' 道题未作答。';
         if (!confirm(msg)) return;
         stopPlayback();
+        stopStandardA4();
+        stopMetronome();
         const res = computeResult();
         state.lastResult = res;
         saveResultRecord(res);
@@ -1999,6 +2231,7 @@
         const root = $('homework-app');
         if (!root) return;
         stopPlayback();
+        stopMetronome();
         const r = state.lastResult;
         if (!r) { renderHomeworkHome(); return; }
         const opts = { showOwn: true, showCorrect: isTeacher(), forExport: false };
@@ -2042,10 +2275,12 @@
         state.rhythmBars = {};
         state.rhythmSeq = {};
         state.playCounts = {};
+        state.metronomeQid = null;
         state.teacherPreview = false;
         state.currentIndex = 0;
         state.startedAt = Date.now();
         state.view = 'detail';
+        stopMetronome();
         renderDetail();
     }
 
@@ -2086,6 +2321,7 @@
                 // 谱例换了，重置该题作答与节奏输入
                 const qid = qidOf(a.id, def.key);
                 resetAnswerFor(qid, def);
+                state.metronomeQid = null;
                 state.teacherPreview = false;
                 alert('已保存：' + file.name + '\n该题只对当前班级（' + currentClass() + '）生效。');
                 renderDetail();
@@ -2105,6 +2341,7 @@
         if (!confirm('确定清空「' + a.name + ' · ' + def.name + '」在当前班级（' + currentClass() + '）的谱例吗？')) return;
         removeQuestionRecord(a.id, def.key);
         resetAnswerFor(qidOf(a.id, def.key), def);
+        state.metronomeQid = null;
         state.teacherPreview = false;
         renderDetail();
     }
@@ -2287,6 +2524,14 @@
             return {
                 bars: JSON.parse(JSON.stringify(state.rhythmBars[qid] || [])),
                 cursor: state.rhythmCursor[qid] || null
+            };
+        },
+        getToolState: function () {
+            return {
+                bpm: state.metronomeBpm,
+                on: !!state.metronomeOn,
+                beatsPerBar: metronomeBeatsPerBar(),
+                selectedTimeSig: selectedTimeSig(currentQid())
             };
         },
         mergeBankPack: mergeBankPack,

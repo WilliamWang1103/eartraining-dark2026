@@ -5740,6 +5740,148 @@ body {
     color: rgba(255, 255, 255, 0.5);
 }
 
+/* ===== 作业答题页：浮动练习工具（标准音 A4 / 节拍器） ===== */
+.hw-toolbar {
+    position: fixed;
+    left: 20px;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    z-index: 9985;
+    font-family: inherit;
+}
+
+.hw-toolbar:empty {
+    display: none;
+}
+
+.hw-practice-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    max-width: calc(100vw - 40px);
+    background: rgba(10, 26, 42, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 14px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+    backdrop-filter: blur(8px);
+}
+
+.hw-tool-btn {
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 9px;
+    padding: 7px 11px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #eaf6f4;
+    font-family: inherit;
+    font-size: 0.76rem;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.hw-tool-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+}
+
+.hw-tool-btn:active {
+    transform: translateY(1px);
+}
+
+.hw-a4-btn {
+    min-width: 42px;
+    background: linear-gradient(135deg, #2f6f6a, #1f4d4a);
+    border-color: rgba(129, 199, 132, 0.5);
+}
+
+.hw-a4-btn.playing {
+    background: linear-gradient(135deg, #4caf50, #2e7d32);
+    border-color: rgba(165, 214, 167, 0.9);
+    color: #fff;
+    box-shadow: 0 0 0 2px rgba(129, 199, 132, 0.25);
+}
+
+.hw-metronome-box {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 2px;
+}
+
+.hw-metronome-btn.active {
+    background: linear-gradient(135deg, #c97b2d, #9c4b16);
+    border-color: rgba(255, 183, 77, 0.7);
+    color: #fff;
+}
+
+.hw-metro-bpm-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    overflow: hidden;
+    background: rgba(0, 0, 0, 0.22);
+}
+
+.hw-bpm-btn {
+    width: 24px;
+    height: 28px;
+    border: 0;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.78);
+    font-family: inherit;
+    font-size: 0.9rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.hw-bpm-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.hw-metro-bpm {
+    min-width: 24px;
+    text-align: center;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #ffd966;
+}
+
+.hw-metro-ts {
+    padding: 0 3px;
+    font-size: 0.68rem;
+    color: rgba(255, 255, 255, 0.55);
+    white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+    .hw-toolbar {
+        left: 10px;
+        bottom: calc(10px + env(safe-area-inset-bottom));
+    }
+
+    .hw-practice-tools {
+        max-width: calc(100vw - 20px);
+        gap: 4px;
+        padding: 5px;
+    }
+
+    .hw-tool-btn {
+        padding: 7px 8px;
+        font-size: 0.7rem;
+    }
+
+    .hw-a4-btn {
+        min-width: 36px;
+    }
+
+    .hw-metro-ts {
+        font-size: 0.62rem;
+    }
+}
+
 .hw-submit-btn {
     background: linear-gradient(135deg, #7b4397, #dc2430);
     color: #fff;
