@@ -1089,12 +1089,136 @@
         if (btn) btn.classList.remove('playing');
     }
 
+    // 合成音兜底（单个音，用于采样缺失的音符）
+    function synthNoteAt(ctx, when, dur, midi, gain, item, h) {
+        const f = 440 * Math.pow(2, ((midi == null ? 60 : midi) - 69) / 12);
+        const master = ctx.createGain();
+        master.gain.value = Math.max(0.02, Math.min(0.9, gain));
+        master.connect(ctx.destination);
+        const o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = f;
+        const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f * 2;
+        const g2 = ctx.createGain(); g2.gain.value = 0.22;
+        o1.connect(master); o2.connect(g2); g2.connect(master);
+        o1.start(when); o2.start(when);
+        o1.stop(when + dur + 0.1); o2.stop(when + dur + 0.1);
+        item.gain = master;
+        item.synth = [o1, o2];
+        let pending = 2;
+        const done = function () {
+            pending -= 1;
+            if (pending <= 0) {
+                const i = (h && h.active) ? h.active.indexOf(item) : -1;
+                if (i >= 0) h.active.splice(i, 1);
+                if (h && h.maybeFinish) h.maybeFinish();
+            }
+        };
+        o1.onended = done; o2.onended = done;
+    }
+
+    // 用 app.js 的真实钢琴采样（MusyngKite）按时间表播放一组音符，返回可停止的句柄
+    function playSampledNotes(notes, opts) {
+        const ctx = (typeof window !== 'undefined' && window.audioContext) || null;
+        if (!ctx) return null;
+        const o = opts || {};
+        const beatSec = 60 / (o.tempo || 80);
+        const startAt = ctx.currentTime + (typeof o.delay === 'number' ? o.delay : 0.08);
+        const gain = typeof o.gain === 'number' ? o.gain : 0.5;
+        const list = (notes || []).slice().sort((a, b) => (a.beat || 0) - (b.beat || 0));
+        const store = (typeof pianoSamples !== 'undefined' && pianoSamples) || {};
+        const ready = !!(typeof pianoSamplesReady !== 'undefined' && pianoSamplesReady);
+        if (!ready) return null; // 采样未就绪时走 MC.play 合成兜底
+
+        const h = { stopped: false, timer: null, idx: 0, active: [], endAt: startAt, duration: 0, finished: null, stop: null };
+        let finishResolve = null;
+        let finished = false;
+        h.finished = new Promise(function (res) { finishResolve = res; });
+
+        function finish() {
+            if (finished) return;
+            finished = true;
+            if (h.timer) { clearInterval(h.timer); h.timer = null; }
+            if (finishResolve) finishResolve();
+        }
+
+        function maybeFinish() {
+            if (h.idx >= list.length && h.active.length === 0) finish();
+        }
+        h.maybeFinish = maybeFinish;
+
+        function scheduleOne(n) {
+            if (!n || n.rest || n.midi == null) return;
+            const when = startAt + (n.beat || 0) * beatSec;
+            const dur = Math.max(0.08, (n.durBeats || 1) * beatSec * 0.92);
+            const note = MC.midiName(n.midi);
+            const buf = store[note];
+            const item = { when: when, dur: dur, src: null, gain: null, synth: [] };
+            if (buf) {
+                const src = ctx.createBufferSource();
+                const g = ctx.createGain();
+                src.buffer = buf;
+                g.gain.value = gain;
+                src.connect(g);
+                g.connect(ctx.destination);
+                src.start(when);
+                try { src.stop(when + dur + 0.05); } catch (e) { }
+                item.src = src;
+                item.gain = g;
+                src.onended = function () {
+                    const i = h.active.indexOf(item);
+                    if (i >= 0) h.active.splice(i, 1);
+                    maybeFinish();
+                };
+            } else {
+                synthNoteAt(ctx, when, dur, n.midi, gain, item, h);
+            }
+            h.active.push(item);
+            h.endAt = Math.max(h.endAt, when + dur + 0.05);
+        }
+
+        function tick() {
+            if (h.stopped) return;
+            while (h.idx < list.length) {
+                const n = list[h.idx];
+                const when = startAt + (n.beat || 0) * beatSec;
+                if (when > ctx.currentTime + 0.15) break;
+                scheduleOne(n);
+                h.idx += 1;
+            }
+            if (h.idx >= list.length) {
+                if (h.timer) { clearInterval(h.timer); h.timer = null; }
+                maybeFinish();
+            }
+        }
+
+        h.timer = setInterval(tick, 30);
+        tick();
+        h.duration = Math.max(0, h.endAt - startAt);
+        h.stop = function () {
+            if (h.stopped) return;
+            h.stopped = true;
+            if (h.timer) { clearInterval(h.timer); h.timer = null; }
+            const now = ctx.currentTime;
+            h.active.slice().forEach(function (it) {
+                if (it.src && it.when <= now + 0.01) { try { it.src.stop(); } catch (e) { } }
+                (it.synth || []).forEach(function (s) { try { s.stop(); } catch (e) { } });
+                try { if (it.gain) it.gain.disconnect(); } catch (e) { }
+            });
+            h.active = [];
+            finish();
+        };
+        return h;
+    }
+
     function playStandardA4() {
         stopStandardA4();
         try {
             MC.unlockAudio();
-            // A4 = MIDI 69，1 秒左右；不参与题目播放次数与判分
-            const handle = MC.play([{ beat: 0, durBeats: 1, midi: 69 }], { tempo: 60, timbre: 'piano', gain: 0.6 });
+            if (typeof ensureAudioReady === 'function') { try { ensureAudioReady(); } catch (e) { } }
+            // A4 = MIDI 69，约 1 秒；优先真实钢琴采样，未就绪时回退合成；不计入播放次数与判分
+            let handle = playSampledNotes([{ beat: 0, durBeats: 1, midi: 69 }], { tempo: 60, gain: 0.6, delay: 0.02 });
+            if (!handle) {
+                handle = MC.play([{ beat: 0, durBeats: 1, midi: 69 }], { tempo: 60, timbre: 'piano', gain: 0.6 });
+            }
             const current = handle || null;
             state.a4Handle = current;
             const btn = $('hw-a4-btn');
@@ -1279,13 +1403,22 @@
         stopStandardA4();
         try {
             MC.unlockAudio();
-            const handle = MC.play(parsed, {
-                // 旋律不再自动补调主音，需要时由学生点浮动 A4 按钮
-                withTonic: false,
-                tempo: currentPlaybackTempo(parsed),
-                timbre: def.timbre || 'piano',
-                gain: 0.5
-            });
+            if (typeof ensureAudioReady === 'function') { try { ensureAudioReady(); } catch (e) { } }
+            const tempo = currentPlaybackTempo(parsed);
+            let handle = null;
+            // 节奏题用木鱼 click；有音高的题型优先使用真实钢琴采样（未就绪时回退合成）
+            if (def.timbre !== 'click') {
+                handle = playSampledNotes(parsed.notes || [], { tempo: tempo, gain: 0.5 });
+            }
+            if (!handle) {
+                handle = MC.play(parsed, {
+                    // 旋律不再自动补调主音，需要时由学生点浮动 A4 按钮
+                    withTonic: false,
+                    tempo: tempo,
+                    timbre: def.timbre || 'piano',
+                    gain: 0.5
+                });
+            }
             state.playHandle = handle;
             if (handle && handle.finished && typeof handle.finished.then === 'function') {
                 handle.finished.then(() => { if (state.playHandle === handle) state.playHandle = null; });
