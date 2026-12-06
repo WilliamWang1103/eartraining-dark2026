@@ -1243,6 +1243,152 @@ function stopNoteWithWebAudio(note) {
     activeOscillators.delete(note);
 }
 
+/* ---------------- 全局浮动练习工具（各题型测试模式） ---------------- */
+// 仅测试模式显示：单音/音程/和弦→A4；节奏→节拍器；旋律→A4+节拍器；练习模式保持原样
+const practiceToolsState = {
+    module: null,
+    metronomeOn: false,
+    bpm: 90,
+    timer: null
+};
+let practiceToolsLastKey = '';
+
+function ensurePracticeToolsEl() {
+    let el = document.getElementById('practice-tools-fab');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'practice-tools-fab';
+        el.className = 'hw-toolbar';
+        el.setAttribute('aria-label', '练习工具');
+        document.body.appendChild(el);
+    }
+    return el;
+}
+
+function practiceToolsKey() {
+    const page = (document.querySelector('.page.active') || {}).id || '';
+    const map = { 'single-page': 'single', 'interval-page': 'interval', 'chord-page': 'chord', 'rhythm-page': 'rhythm', 'melody-page': 'melody' };
+    const mod = map[page] || null;
+    if (!mod) return 'none';
+    const st = { single: singleAppState, interval: intervalAppState, chord: chordAppState, rhythm: rhythmAppState, melody: melodyAppState }[mod];
+    return mod + ':' + (st && st.currentMode);
+}
+
+function ptPlayClick() {
+    const ctx = window.audioContext;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = 1200;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.2, now + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.06);
+}
+
+function ptStartMetronome() {
+    if (practiceToolsState.metronomeOn) return;
+    try { ensureAudioReady(); } catch (e) { }
+    practiceToolsState.metronomeOn = true;
+    const bpm = Math.max(40, Math.min(208, practiceToolsState.bpm || 90));
+    practiceToolsState.timer = setInterval(ptPlayClick, 60000 / bpm);
+    ptPlayClick();
+    ptUpdateMetronomeUI();
+}
+
+function ptStopMetronome(update) {
+    if (practiceToolsState.timer) { clearInterval(practiceToolsState.timer); practiceToolsState.timer = null; }
+    practiceToolsState.metronomeOn = false;
+    if (update !== false) ptUpdateMetronomeUI();
+}
+
+function ptToggleMetronome() {
+    if (practiceToolsState.metronomeOn) ptStopMetronome();
+    else ptStartMetronome();
+}
+
+function ptChangeBpm(delta) {
+    practiceToolsState.bpm = Math.max(40, Math.min(208, (practiceToolsState.bpm || 90) + delta));
+    if (practiceToolsState.metronomeOn) { ptStopMetronome(false); ptStartMetronome(); }
+    ptUpdateMetronomeUI();
+}
+
+function ptPlayA4() {
+    try {
+        ensureAudioReady();
+        playNoteWithWebAudio('A4', 1.2, 0.7);
+        const btn = document.getElementById('pt-a4-btn');
+        if (btn) { btn.classList.add('playing'); setTimeout(() => btn.classList.remove('playing'), 1100); }
+    } catch (e) { }
+}
+
+function ptUpdateMetronomeUI() {
+    const btn = document.getElementById('pt-met-btn');
+    if (btn) {
+        btn.classList.toggle('active', !!practiceToolsState.metronomeOn);
+        btn.textContent = practiceToolsState.metronomeOn ? '⏹ 节拍器' : '▶ 节拍器';
+    }
+    const bpmEl = document.getElementById('pt-bpm');
+    if (bpmEl) bpmEl.textContent = String(Math.round(practiceToolsState.bpm || 90));
+}
+
+function renderPracticeTools() {
+    const key = practiceToolsKey();
+    if (key === practiceToolsLastKey) { ptUpdateMetronomeUI(); return; }
+    practiceToolsLastKey = key;
+
+    const el = ensurePracticeToolsEl();
+    const page = (document.querySelector('.page.active') || {}).id || '';
+    const map = { 'single-page': 'single', 'interval-page': 'interval', 'chord-page': 'chord', 'rhythm-page': 'rhythm', 'melody-page': 'melody' };
+    const mod = map[page] || null;
+    const st = mod ? { single: singleAppState, interval: intervalAppState, chord: chordAppState, rhythm: rhythmAppState, melody: melodyAppState }[mod] : null;
+    const inTest = !!(st && st.currentMode === 'test');
+    if (!inTest) {
+        ptStopMetronome(false);
+        practiceToolsState.module = null;
+        el.innerHTML = '';
+        return;
+    }
+
+    if (practiceToolsState.module !== mod) {
+        ptStopMetronome(false);
+        practiceToolsState.module = mod;
+        practiceToolsState.bpm = (st.bpm || 90);
+    }
+
+    const showA4 = mod === 'single' || mod === 'interval' || mod === 'chord' || mod === 'melody';
+    const showMet = mod === 'rhythm' || mod === 'melody';
+    let html = '<div class="hw-practice-tools">';
+    if (showA4) html += '<button id="pt-a4-btn" class="hw-tool-btn hw-a4-btn" title="标准音 A4（440Hz，不计入播放次数）">A4</button>';
+    if (showMet) {
+        html += '<div class="hw-metronome-box">'
+            + '<button id="pt-met-btn" class="hw-tool-btn hw-metronome-btn" title="节拍器（等分点击，速度可调）">▶ 节拍器</button>'
+            + '<span class="hw-metro-bpm-wrap"><button class="hw-bpm-btn" data-pt-bpm="-5" title="减慢 5 BPM">−</button>'
+            + '<span class="hw-metro-bpm" id="pt-bpm">' + Math.round(practiceToolsState.bpm) + '</span>'
+            + '<button class="hw-bpm-btn" data-pt-bpm="5" title="加快 5 BPM">+</button></span>'
+            + '<span class="hw-metro-ts" id="pt-ts">等分</span>'
+            + '</div>';
+    }
+    html += '</div>';
+    el.innerHTML = html;
+
+    const a4 = document.getElementById('pt-a4-btn');
+    if (a4) a4.onclick = ptPlayA4;
+    const met = document.getElementById('pt-met-btn');
+    if (met) met.onclick = ptToggleMetronome;
+    el.querySelectorAll('[data-pt-bpm]').forEach(b => {
+        b.onclick = function () { ptChangeBpm(parseInt(this.getAttribute('data-pt-bpm'), 10) || 0); };
+    });
+    ptUpdateMetronomeUI();
+}
+
+setInterval(renderPracticeTools, 400);
+
 // 页面管理
 const pageManager = {
     currentPage: 'home',
@@ -1277,6 +1423,7 @@ const pageManager = {
         }
         else if (pageId === 'rhythm-test-end-page') setRhythmInteractiveVisibility(false);
         else if (pageId === 'comprehensive-exam-page') initExamPage();
+        renderPracticeTools();
     },
     getPageTitle(pageId) {
         const titles = {
