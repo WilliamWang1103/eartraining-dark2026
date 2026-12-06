@@ -1,0 +1,2300 @@
+/* ============================================================
+ * homework.js —— 综合考试 ·「作业」模块（MusicXML 题库）
+ * ------------------------------------------------------------
+ * 依据《MusicXML使用原则.md》「九、接入步骤」实现：
+ *   1. 一份 MusicXML = 一道题（播放 / 标准答案 / 回看三合一）
+ *   2. 全部题型统一走 MusicXmlCore.parse / play / compare
+ *   3. 4 次作业，每次 100 分；题型：
+ *      单音、音程音准、和弦、2/4 节奏、3/4 节奏、旋律
+ *   4. 播放次数不限（点一次播一次）
+ *   5. 年级 / 班级不同，作业题库相互独立（localStorage 按 学校|年级班级 隔离）
+ *   6. 任课教师可逐题上传 / 导入 MusicXML；学生端只能播放与作答
+ * ============================================================ */
+(function () {
+    'use strict';
+
+    const MC = window.MusicXmlCore;
+    if (!MC) {
+        console.error('homework.js：未找到 MusicXmlCore，请确认已加载 lib/musicxml-core.js');
+        return;
+    }
+
+    /* ---------------- 常量 ---------------- */
+    const BANK_KEY = 'listening_hw_bank_v1';          // 教师题库（按 学校|年级班级 隔离）
+    const TEACHER_CLASS_KEY = 'listening_hw_teacher_class_v1';
+    const RESULT_KEY_PREFIX = 'listening_hw_';
+    const DIV = 4;                                    // 示例谱例：每四分音符 4 divisions
+
+    const ASSIGNMENTS = [
+        { id: 'A1', name: '作业一', tag: '基础听辨' },
+        { id: 'A2', name: '作业二', tag: '音程与和弦' },
+        { id: 'A3', name: '作业三', tag: '节奏与旋律' },
+        { id: 'A4', name: '作业四', tag: '综合训练' }
+    ];
+
+    // 六种题型分值合计 100（顺序即题号）
+    // 计分标准与综合考试一致：
+    //   单音 10 个 × 每音 1 分 = 10
+    //   音程 10 个 × 2 音 × 每音 1 分 = 20
+    //   和弦 10 个 × 3 音 × 每音 1 分 = 30
+    //   节奏 拍号 2 分 + 4 小节 × 每小节 2 分 = 10
+    //   旋律 调号 2 分 + 拍号 2 分 + 8 小节 × 每小节 2 分 = 20
+    const QUESTION_DEFS = [
+        { key: 'single', type: 'single', name: '单音听辨', short: '单音', score: 10, input: 'pitch', itemCount: 10, notesPerItem: 1, scorePerNote: 1, tip: '共 10 个单音，每音 1 分；点选一个音后自动跳到下一个小题。' },
+        { key: 'interval', type: 'interval', name: '音程音准听辨', short: '音程', score: 20, input: 'pitch', itemCount: 10, notesPerItem: 2, scorePerNote: 1, tip: '共 10 个音程，每个 2 个音；每音 1 分，共 20 分（不分先后）。' },
+        { key: 'chord', type: 'chord', name: '和弦听辨', short: '和弦', score: 30, input: 'pitch', itemCount: 10, notesPerItem: 3, maxNotes: 4, itemFull: 3, scorePerNote: 1, tip: '共 10 个和弦，每个 3 或 4 个音；3 音题每音 1 分，4 音题每音 0.75 分。' },
+        { key: 'rhythm24', type: 'rhythm', name: '2/4节奏听辨', short: '节奏一', studentName: '节奏听辨（一）', score: 10, input: 'rhythm', timeSig: '2/4', barCount: 4, scoreTimeSig: 2, scorePerBar: 2, timbre: 'click', tip: '拍号 2 分 + 4 小节 × 每小节 2 分。可先选拍号再写节奏，也可先写节奏最后选拍号。' },
+        { key: 'rhythm34', type: 'rhythm', name: '3/4节奏听辨', short: '节奏二', studentName: '节奏听辨（二）', score: 10, input: 'rhythm', timeSig: '3/4', barCount: 4, scoreTimeSig: 2, scorePerBar: 2, timbre: 'click', tip: '拍号 2 分 + 4 小节 × 每小节 2 分。可先选拍号再写节奏，也可先写节奏最后选拍号。' },
+        { key: 'melody', type: 'melody', name: '旋律听辨', short: '旋律', score: 20, input: 'melody', barCount: 8, scoreKey: 2, scoreTimeSig: 2, scorePerBar: 2, tip: '调号 2 分、拍号 2 分、8 小节 × 每小节 2 分。调号/拍号与音符的输入顺序不限。' }
+    ];
+
+    // 学生作答时的拍号选项（不提前标记哪个是正确答案）
+    const MELODY_TS_OPTIONS = ['2/4', '3/4', '4/4'];
+
+    // 学生作答时的调号选项（-7..7，覆盖 MusicXML 常见调号）
+    const MELODY_KEY_OPTIONS = (function () {
+        const out = [];
+        for (let f = -7; f <= 7; f++) {
+            const k = MC.keyInfo(f, 'major');
+            out.push({ spec: k.spec, name: k.keyName });
+        }
+        for (let f = -7; f <= 7; f++) {
+            const k = MC.keyInfo(f, 'minor');
+            out.push({ spec: k.spec, name: k.keyName });
+        }
+        return out;
+    })();
+
+    const MELODY_DURATIONS = [
+        { label: '四分', beats: 1 },
+        { label: '八分', beats: 0.5 },
+        { label: '十六分', beats: 0.25 },
+        { label: '二分', beats: 2 },
+        { label: '附点四分', beats: 1.5 },
+        { label: '附点八分', beats: 0.75 },
+        { label: '全音', beats: 4 }
+    ];
+
+    const MELODY_RESTS = [
+        { label: '四分休止', beats: 1 },
+        { label: '八分休止', beats: 0.5 },
+        { label: '二分休止', beats: 2 },
+        { label: '全休止', beats: 4 }
+    ];
+
+    const FALLBACK_RHYTHM_1 = ['四分', '2个八分', '4个十六分', '前十六', '后十六', '小切分', '小附点', '小后附点', '三连音'];
+    const FALLBACK_RHYTHM_2 = ['二分', '八分大切分', '十六分大切分', '前十六大切分', '后十六大切分', '八分大附点', '八分大后附点', '十六分大附点', '十六分大后附点'];
+
+    // 单音符 / 休止（用于不在固定节奏型内的自由时值与休止位置）
+    const HW_RHYTHM_EXTRA = {
+        '单四分': [{ beats: 1 }],
+        '单八分': [{ beats: 0.5 }],
+        '单十六分': [{ beats: 0.25 }],
+        '单二分': [{ beats: 2 }],
+        '单附点四分': [{ beats: 1.5 }],
+        '单附点八分': [{ beats: 0.75 }],
+        '单附点二分': [{ beats: 3 }],
+        '休止1拍': [{ beats: 1, rest: true }],
+        '休止半拍': [{ beats: 0.5, rest: true }],
+        '休止1/4拍': [{ beats: 0.25, rest: true }],
+        '休止2拍': [{ beats: 2, rest: true }]
+    };
+
+
+    /* ---------------- 状态 ---------------- */
+    const state = {
+        view: 'list',              // list | detail | result
+        assignmentId: null,
+        currentIndex: 0,
+        answers: {},               // pitch -> {items:[[midi],...]}；rhythm -> [{beat,durBeats,midi}]；melody -> {notes:[],keySpec,keyName}
+        pitchCursor: {},           // qid -> 当前小题下标（单音/音程/和弦）
+        timeSigAnswers: {},        // qid -> 学生选择的拍号（节奏/旋律计分项）
+        melodyDur: 1,
+        melodyDurLabel: '四分',
+        rhythmCursor: {},          // qid -> {bar, beat}
+        rhythmBars: {},            // qid -> [[{id, pattern, beat}]]
+        rhythmSeq: {},             // qid -> [insertionId]
+        rhythmSeqId: 0,
+        playHandle: null,
+        playCounts: {},
+        teacherPreview: false,     // 教师查看标准答案
+        lastResult: null,
+        startedAt: 0
+    };
+
+    const parsedCache = new Map();
+
+    // 对外的界面操作入口（供 HTML 内联 onclick 使用）
+    const HomeworkApp = {};
+    window.HomeworkApp = HomeworkApp;
+
+    /* ---------------- 通用工具 ---------------- */
+    function $(id) { return document.getElementById(id); }
+
+    function esc(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function readJSON(key, fallback) {
+        try {
+            const raw = localStorage.getItem(key);
+            if (!raw) return fallback;
+            const v = JSON.parse(raw);
+            return v == null ? fallback : v;
+        } catch (e) { return fallback; }
+    }
+
+    function writeJSON(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
+
+    function downloadText(fileName, text, mime) {
+        const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    function formatTime(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        return Math.floor(s / 60) + '分' + String(s % 60).padStart(2, '0') + '秒';
+    }
+
+    function isTeacher() {
+        try { return typeof isTeacherUser === 'function' && isTeacherUser(); }
+        catch (e) { return false; }
+    }
+
+    function getUserInfo() {
+        let saved = null;
+        try { saved = (typeof getSavedUserInfo === 'function') ? getSavedUserInfo() : null; } catch (e) { }
+        if (saved && (saved.school || saved.majorClass || saved.name)) return saved;
+        if (typeof chordAppState !== 'undefined' && chordAppState.userInfo) return chordAppState.userInfo;
+        return {};
+    }
+
+    function getSchool() { return String(getUserInfo().school || '').trim(); }
+
+    function getTeacherClass() {
+        try { return String(localStorage.getItem(TEACHER_CLASS_KEY) || '').trim(); } catch (e) { return ''; }
+    }
+
+    function setTeacherClass(v) {
+        try { localStorage.setItem(TEACHER_CLASS_KEY, String(v || '').trim()); } catch (e) { }
+    }
+
+    // 学生取自己的「专业班级」；教师取「当前编辑班级」（教师身份本身不是班级）
+    function currentClass() {
+        return isTeacher() ? getTeacherClass() : String(getUserInfo().majorClass || '').trim();
+    }
+
+    function contextKey() {
+        const school = getSchool();
+        const cls = currentClass();
+        if (!school || !cls) return '';
+        return school + '|' + cls;
+    }
+
+    function qidOf(aid, key) { return aid + '::' + key; }
+
+    function getAssignment(aid) { return ASSIGNMENTS.find(a => a.id === aid) || null; }
+    function getDef(key) { return QUESTION_DEFS.find(d => d.key === key) || null; }
+    function getDefByIndex(i) { return QUESTION_DEFS[i] || null; }
+
+    function currentAssignment() { return getAssignment(state.assignmentId); }
+    function currentDef() { return getDefByIndex(state.currentIndex); }
+    function currentQid() { return qidOf(state.assignmentId, currentDef().key); }
+
+    // 学生端的节奏题不直接显示“2/4/3/4”，避免提前泄露计分项
+    function displayName(def) {
+        return (!isTeacher() && def && def.studentName) ? def.studentName : (def ? def.name : '');
+    }
+
+    function resetAnswerFor(qid, def) {
+        if (!def) { delete state.answers[qid]; return; }
+        if (def.input === 'pitch') {
+            state.answers[qid] = { items: Array.from({ length: def.itemCount }, () => []) };
+        } else if (def.input === 'rhythm') {
+            state.answers[qid] = [];
+        } else {
+            state.answers[qid] = { notes: [], keySpec: '', keyName: '' };
+        }
+        state.pitchCursor[qid] = 0;
+        state.timeSigAnswers[qid] = '';
+        delete state.rhythmBars[qid];
+        delete state.rhythmSeq[qid];
+        delete state.rhythmCursor[qid];
+    }
+
+    function ensureAnswerState(qid, def, parsed) {
+        if (!def) return;
+        if (def.input === 'pitch') {
+            const st = state.answers[qid];
+            if (!st || !Array.isArray(st.items) || st.items.length !== def.itemCount) {
+                state.answers[qid] = { items: Array.from({ length: def.itemCount }, () => []) };
+            }
+            if (typeof state.pitchCursor[qid] !== 'number') state.pitchCursor[qid] = 0;
+        } else if (def.input === 'rhythm') {
+            if (!Array.isArray(state.answers[qid])) state.answers[qid] = [];
+            ensureRhythm(qid, parsed);
+            if (typeof state.timeSigAnswers[qid] !== 'string') state.timeSigAnswers[qid] = '';
+        } else {
+            const st = state.answers[qid];
+            if (!st || !Array.isArray(st.notes)) state.answers[qid] = { notes: [], keySpec: '', keyName: '' };
+            if (typeof state.timeSigAnswers[qid] !== 'string') state.timeSigAnswers[qid] = '';
+        }
+    }
+
+    function pitchAnswerItems(qid) {
+        const st = state.answers[qid];
+        return (st && Array.isArray(st.items)) ? st.items : [];
+    }
+
+    function melodyAnswerState(qid) {
+        const st = state.answers[qid];
+        return (st && Array.isArray(st.notes)) ? st : { notes: [], keySpec: '', keyName: '' };
+    }
+
+    function melodyAnswerNotes(qid) { return melodyAnswerState(qid).notes; }
+
+    function selectedTimeSig(qid) { return state.timeSigAnswers[qid] || ''; }
+
+    function keyNameForSpec(spec) {
+        const k = MELODY_KEY_OPTIONS.find(x => x.spec === spec);
+        return k ? k.name : (spec || '');
+    }
+
+    function hasAnswer(qid, def) {
+        if (!def) return false;
+        const st = state.answers[qid];
+        if (def.input === 'pitch') return !!(st && Array.isArray(st.items) && st.items.some(a => a && a.length));
+        if (def.input === 'rhythm') return !!(selectedTimeSig(qid) || (state.rhythmBars[qid] || []).some(b => b.length));
+        const m = melodyAnswerState(qid);
+        return !!(selectedTimeSig(qid) || m.keySpec || m.notes.length);
+    }
+
+    /* ---------------- 题库存储（按班级隔离） ---------------- */
+    function readBank() {
+        const b = readJSON(BANK_KEY, null);
+        if (!b || typeof b !== 'object') return { contexts: {} };
+        if (!b.contexts || typeof b.contexts !== 'object') b.contexts = {};
+        return b;
+    }
+
+    function getContextBank(ctx, create) {
+        if (!ctx) return null;
+        const bank = readBank();
+        if (!bank.contexts[ctx]) {
+            if (!create) return null;
+            bank.contexts[ctx] = { questions: {}, updatedAt: Date.now() };
+        }
+        if (!bank.contexts[ctx].questions) bank.contexts[ctx].questions = {};
+        return bank.contexts[ctx];
+    }
+
+    function getQuestionRecord(aid, key) {
+        const c = getContextBank(contextKey(), false);
+        return (c && c.questions[qidOf(aid, key)]) || null;
+    }
+
+    function saveQuestionRecord(aid, key, rec) {
+        const ctx = contextKey();
+        if (!ctx) throw new Error('请先填写学校与年级班级');
+        const bank = readBank();
+        if (!bank.contexts[ctx]) bank.contexts[ctx] = { questions: {}, updatedAt: 0 };
+        if (!bank.contexts[ctx].questions) bank.contexts[ctx].questions = {};
+        bank.contexts[ctx].questions[qidOf(aid, key)] = rec;
+        bank.contexts[ctx].updatedAt = Date.now();
+        try {
+            writeJSON(BANK_KEY, bank);
+        } catch (e) {
+            throw new Error('保存失败：浏览器本地存储空间不足，请清理后再试（单题 MusicXML 建议小于 200KB）');
+        }
+        parsedCache.clear();
+    }
+
+    function removeQuestionRecord(aid, key) {
+        const ctx = contextKey();
+        if (!ctx) return;
+        const bank = readBank();
+        const c = bank.contexts[ctx];
+        if (!c || !c.questions) return;
+        delete c.questions[qidOf(aid, key)];
+        c.updatedAt = Date.now();
+        writeJSON(BANK_KEY, bank);
+        parsedCache.clear();
+    }
+
+    function getConfiguredCount(aid) {
+        return QUESTION_DEFS.reduce((n, d) => n + (getQuestionRecord(aid, d.key) ? 1 : 0), 0);
+    }
+
+    /* ---------------- 作业包合并与站点自动同步 ----------------
+     * 支持两种作业包：
+     *   1) 单班包：{ context:'学校|班级', questions:{ 'A1::single': {xml,...} } }
+     *   2) 全站包：{ contexts:{ '学校|班级': { questions:{...} } } }
+     * 站点根目录放置 homework-bank.json 后，学生打开作业页会自动同步
+     * （只补充本地没有或更旧的题，不覆盖本机教师更新）。
+     */
+    function mergeBankPack(pack, opts) {
+        if (!pack || typeof pack !== 'object') return 0;
+        const o = opts || {};
+        const bank = readBank();
+        let count = 0;
+
+        function mergeQuestions(ctx, questions, meta) {
+            if (!ctx || !questions || typeof questions !== 'object') return;
+            if (!bank.contexts[ctx]) bank.contexts[ctx] = { questions: {}, updatedAt: 0 };
+            const target = bank.contexts[ctx];
+            if (!target.questions) target.questions = {};
+            Object.keys(questions).forEach(qid => {
+                const rec = questions[qid];
+                if (!rec || typeof rec.xml !== 'string') return;
+                const old = target.questions[qid];
+                if (o.onlyNewer && old && (old.updatedAt || 0) >= (rec.updatedAt || 0)) return;
+                target.questions[qid] = rec;
+                count++;
+            });
+            target.updatedAt = Math.max(target.updatedAt || 0, (meta && meta.updatedAt) || 0);
+        }
+
+        if (pack.contexts && typeof pack.contexts === 'object') {
+            Object.keys(pack.contexts).forEach(ctx => {
+                const c = pack.contexts[ctx] || {};
+                mergeQuestions(ctx, c.questions, c);
+            });
+        } else if (pack.questions && typeof pack.questions === 'object') {
+            mergeQuestions(pack.context || contextKey(), pack.questions, pack);
+        }
+
+        if (count) {
+            try {
+                writeJSON(BANK_KEY, bank);
+                parsedCache.clear();
+            } catch (e) {
+                console.warn('作业包合并失败：本地存储空间不足', e);
+                return 0;
+            }
+        }
+        return count;
+    }
+
+    let remoteSynced = false;
+    function syncRemoteBank() {
+        if (remoteSynced) return;
+        remoteSynced = true;
+        if (typeof fetch !== 'function') return;
+        fetch('homework-bank.json', { cache: 'no-store' })
+            .then(r => (r && r.ok) ? r.json() : null)
+            .then(pack => {
+                if (!pack) return;
+                const n = mergeBankPack(pack, { onlyNewer: true });
+                if (n > 0 && state.view === 'list') renderHomeworkHome();
+            })
+            .catch(() => { /* file:// 或未部署站点包时静默忽略 */ });
+    }
+
+    function getParsedQuestion(aid, key) {
+        const rec = getQuestionRecord(aid, key);
+        if (!rec || !rec.xml) return null;
+        const cacheKey = [contextKey(), aid, key, rec.updatedAt || 0].join('::');
+        if (parsedCache.has(cacheKey)) return parsedCache.get(cacheKey);
+        try {
+            const parsed = MC.parse(rec.xml);
+            // 记录谱号（MusicXmlCore 的解析结果不含谱号，这里从原始 XML 识别一次）
+            parsed.clef = /<clef[^>]*>[\s\S]*?<sign>\s*F\s*<\/sign>/i.test(rec.xml) ? 'bass' : 'treble';
+            parsedCache.set(cacheKey, parsed);
+            return parsed;
+        } catch (e) {
+            console.warn('MusicXML 解析失败：' + aid + '/' + key, e);
+            return null;
+        }
+    }
+
+    /* ---------------- 成绩存储（按 学校|班级|姓名 隔离） ---------------- */
+    function studentResultKey() {
+        const ui = getUserInfo();
+        const name = String(ui.name || '').trim();
+        if (!name) return null;
+        const school = String(ui.school || '').trim();
+        const teacher = isTeacher();
+        const cls = teacher ? currentClass() : String(ui.majorClass || '').trim();
+        // 教师的试答成绩也按「当前编辑班级」隔离，避免切换班级后看到别班成绩
+        const who = teacher ? ('教师:' + name) : name;
+        return RESULT_KEY_PREFIX + [school, cls, who].join('|');
+    }
+
+    function readResults() { const key = studentResultKey(); return key ? readJSON(key, {}) : {}; }
+
+    function saveResultRecord(res) {
+        const key = studentResultKey();
+        if (!key) return;
+        let all = readJSON(key, {});
+        if (!all || typeof all !== 'object') all = {};
+        all[res.assignmentId] = {
+            assignmentId: res.assignmentId,
+            assignmentName: res.assignmentName,
+            total: res.total,
+            full: res.full,
+            byType: res.byType,
+            details: res.details,
+            elapsed: res.elapsed,
+            endTime: res.endTime,
+            savedAt: Date.now()
+        };
+        try { writeJSON(key, all); } catch (e) { console.warn('成绩保存失败', e); }
+    }
+
+    /* ---------------- 谱例校验 ---------------- */
+    function measureNoteCount(m) {
+        return ((m && m.notes) || []).filter(n => !n.rest && n.midi != null).length;
+    }
+
+    function measureIsFull(parsed, m) {
+        if (!m || !m.notes || !m.notes.length) return false;
+        const start = m.startBeat || 0;
+        let end = 0;
+        m.notes.forEach(n => {
+            const e = (n.beat - start) + (n.durBeats || 0);
+            if (e > end) end = e;
+        });
+        return Math.abs(end - (m.beats || parsed.beatsPerMeasure)) <= 0.02;
+    }
+
+    function validateParsed(key, parsed) {
+        if (!parsed) return '无法解析 MusicXML';
+        const def = getDef(key);
+        if (!def) return '未知题型';
+        const measures = parsed.measures || [];
+        const notes = (parsed.notes || []).filter(n => !n.rest && n.midi != null);
+        if (!notes.length) return '谱例中没有可播放的音符';
+
+        if (def.input === 'pitch') {
+            if (measures.length !== def.itemCount) {
+                return def.name + '需要 ' + def.itemCount + ' 个小节（每个小节 1 个' +
+                    (def.key === 'single' ? '音' : (def.key === 'interval' ? '音程' : '和弦')) +
+                    '，当前 ' + measures.length + ' 小节）';
+            }
+            for (let i = 0; i < measures.length; i++) {
+                const c = measureNoteCount(measures[i]);
+                if (def.key === 'chord') {
+                    if (c !== 3 && c !== 4) {
+                        return '第 ' + (i + 1) + ' 小节应为 3 或 4 个音（当前 ' + c + ' 个）；不接受 5 音及以上';
+                    }
+                } else if (c !== def.notesPerItem) {
+                    return '第 ' + (i + 1) + ' 小节应有 ' + def.notesPerItem + ' 个音（当前 ' + c + ' 个）';
+                }
+                if (!measureIsFull(parsed, measures[i])) {
+                    return '第 ' + (i + 1) + ' 小节时值未填满，请用休止符补齐后重新导出';
+                }
+            }
+            return '';
+        }
+
+        if (def.input === 'rhythm') {
+            if (parsed.timeSig !== def.timeSig) {
+                return '拍号应为 ' + def.timeSig + '（当前 ' + parsed.timeSig + '，请修改谱例后重新导出）';
+            }
+            if (measures.length !== def.barCount) {
+                return '节奏题需要 ' + def.barCount + ' 个小节（当前 ' + measures.length + ' 小节）';
+            }
+            for (let i = 0; i < measures.length; i++) {
+                if (!measureIsFull(parsed, measures[i])) {
+                    return '第 ' + (i + 1) + ' 小节时值未填满，请用休止符补齐后重新导出';
+                }
+            }
+            return '';
+        }
+
+        if (def.input === 'melody') {
+            if (MELODY_TS_OPTIONS.indexOf(parsed.timeSig) < 0) {
+                return '旋律题拍号需为 2/4、3/4 或 4/4（当前 ' + parsed.timeSig + '）';
+            }
+            if (!MELODY_KEY_OPTIONS.some(k => k.spec === parsed.keySpec)) {
+                return '无法识别旋律题调号（当前 ' + (parsed.keySpec || '—') + '）';
+            }
+            if (measures.length !== def.barCount) {
+                return '旋律题需要 ' + def.barCount + ' 个小节（当前 ' + measures.length + ' 小节）';
+            }
+            for (let i = 0; i < measures.length; i++) {
+                if (!measureIsFull(parsed, measures[i])) {
+                    return '第 ' + (i + 1) + ' 小节时值未填满，请用休止符补齐后重新导出';
+                }
+            }
+            return '';
+        }
+
+        return '';
+    }
+
+
+    /* ---------------- 示例谱例（教师一键生成，便于试听 / 流程测试） ---------------- */
+    function makeRng(seed) {
+        let s = (seed >>> 0) || 1;
+        return function () {
+            s = (s * 1664525 + 1013904223) >>> 0;
+            return s / 4294967296;
+        };
+    }
+
+    function parsePitchName(p) {
+        const m = /^([A-Ga-g])([#b]*)(-?\d+)$/.exec(String(p || '').trim());
+        if (!m) return { step: 'C', alter: 0, octave: 4 };
+        let alter = 0;
+        (m[2] || '').split('').forEach(c => { alter += (c === '#' ? 1 : (c === 'b' ? -1 : 0)); });
+        return { step: m[1].toUpperCase(), alter: alter, octave: parseInt(m[3], 10) || 4 };
+    }
+
+    function unitType(units) {
+        if (units >= 16) return 'whole';
+        if (units >= 6) return 'half';
+        if (units >= 4) return 'quarter';
+        if (units >= 2) return 'eighth';
+        return '16th';
+    }
+
+    function xNoteXml(units, type, pitch, opts) {
+        const o = opts || {};
+        let s = '<note>';
+        if (o.chord) s += '<chord/>';
+        if (o.rest) {
+            s += '<rest/>';
+        } else {
+            const p = (typeof pitch === 'string') ? parsePitchName(pitch) : (pitch || parsePitchName('C4'));
+            s += '<pitch><step>' + p.step + '</step>'
+                + (p.alter ? '<alter>' + p.alter + '</alter>' : '')
+                + '<octave>' + p.octave + '</octave></pitch>';
+        }
+        s += '<duration>' + units + '</duration><voice>1</voice><type>' + type + '</type></note>';
+        return s;
+    }
+
+    function buildMusicXml(meta) {
+        const beats = meta.beats || 4;
+        const beatType = meta.beatType || 4;
+        const clef = meta.clef === 'bass' ? { sign: 'F', line: 4 } : { sign: 'G', line: 2 };
+        let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+        xml += '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">\n';
+        xml += '<score-partwise version="3.1">\n';
+        xml += '<work><work-title>' + esc(meta.title || '听辨作业示例') + '</work-title></work>\n';
+        xml += '<part-list><score-part id="P1"><part-name>Music</part-name></score-part></part-list>\n';
+        xml += '<part id="P1">\n';
+        (meta.measures || []).forEach((notes, mi) => {
+            xml += '<measure number="' + (mi + 1) + '">';
+            if (mi === 0) {
+                xml += '<attributes><divisions>' + DIV + '</divisions>'
+                    + '<key><fifths>' + (meta.fifths || 0) + '</fifths><mode>' + (meta.mode || 'major') + '</mode></key>'
+                    + '<time><beats>' + beats + '</beats><beat-type>' + beatType + '</beat-type></time>'
+                    + '<clef><sign>' + clef.sign + '</sign><line>' + clef.line + '</line></clef></attributes>'
+                    + '<sound tempo="' + (meta.tempo || 80) + '"/>';
+            }
+            notes.forEach(n => { xml += xNoteXml(n.units, n.type || unitType(n.units), n.pitch, n); });
+            xml += '</measure>';
+        });
+        xml += '</part></score-partwise>';
+        return xml;
+    }
+
+    function noteWithSemitones(base, semis) { return MC.midiName(MC.pitchToMidi(base) + semis); }
+
+
+    function demoXml(ai, key) {
+        const rng = makeRng(ai * 977 + key.length * 131 + key.charCodeAt(0) * 17 + (key.charCodeAt(1) || 7));
+        const pick = arr => arr[Math.floor(rng() * arr.length)];
+        const scale = ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5', 'D5', 'E5'];
+        const roots = ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B3', 'C5'];
+
+        if (key === 'single') {
+            const measures = [];
+            for (let i = 0; i < 10; i++) measures.push([{ units: 16, type: 'whole', pitch: pick(scale) }]);
+            return buildMusicXml({ title: '单音示例（10 音）', beats: 4, measures: measures });
+        }
+
+        if (key === 'interval') {
+            const measures = [];
+            for (let i = 0; i < 10; i++) {
+                const root = pick(roots);
+                const semis = pick([2, 3, 4, 5, 7, 8, 9, 12]);
+                measures.push([
+                    { units: 16, type: 'whole', pitch: root },
+                    { units: 16, type: 'whole', pitch: noteWithSemitones(root, semis), chord: true }
+                ]);
+            }
+            return buildMusicXml({ title: '音程示例（10 个）', beats: 4, measures: measures });
+        }
+
+        if (key === 'chord') {
+            const triads = [[0, 4, 7], [0, 3, 7], [0, 3, 6], [0, 4, 8]];
+            const measures = [];
+            for (let i = 0; i < 10; i++) {
+                const root = pick(roots);
+                // 每 5 个出现一个 4 音减减七，其余为 3 音和弦
+                const chord = (i % 5 === 4) ? [0, 3, 6, 9] : pick(triads);
+                measures.push(chord.map((s, j) => ({
+                    units: 16, type: 'whole', pitch: noteWithSemitones(root, s), chord: j > 0
+                })));
+            }
+            return buildMusicXml({ title: '和弦示例（10 个，含 4 音减减七）', beats: 4, measures: measures });
+        }
+
+        if (key === 'rhythm24') {
+            const patterns = [[4, 4], [2, 2, 4], [1, 1, 1, 1, 4], [4, 2, 2], [3, 1, 4], [2, 4, 2], [1, 1, 2, 4]];
+            const measures = [];
+            for (let m = 0; m < 4; m++) measures.push(pick(patterns).map(u => ({ units: u, type: unitType(u), pitch: 'C5' })));
+            return buildMusicXml({ title: '2/4 节奏示例（4 小节）', beats: 2, beatType: 4, measures: measures });
+        }
+
+        if (key === 'rhythm34') {
+            const patterns = [[4, 4, 4], [2, 2, 4, 4], [4, 2, 2, 4], [3, 1, 4, 4], [6, 6], [2, 2, 2, 2, 4], [4, 4, 2, 2]];
+            const measures = [];
+            for (let m = 0; m < 4; m++) measures.push(pick(patterns).map(u => ({ units: u, type: unitType(u), pitch: 'C5' })));
+            return buildMusicXml({ title: '3/4 节奏示例（4 小节）', beats: 3, beatType: 4, measures: measures });
+        }
+
+        if (key === 'melody') {
+            const patterns = [[4, 4, 4, 4], [2, 2, 2, 2, 4, 4], [4, 2, 2, 4, 4], [2, 2, 4, 4, 4]];
+            const measures = [];
+            let idx = Math.floor(rng() * 5);
+            for (let m = 0; m < 8; m++) {
+                measures.push(pick(patterns).map(u => {
+                    idx = Math.max(0, Math.min(scale.length - 1, idx + Math.floor(rng() * 5) - 2));
+                    return { units: u, type: unitType(u), pitch: scale[idx] };
+                }));
+            }
+            return buildMusicXml({
+                title: '旋律示例（8 小节）', beats: 4, beatType: 4,
+                fifths: 0, mode: 'major', measures: measures
+            });
+        }
+
+        return '';
+    }
+
+
+    /* ============================================================
+     * 一、作业列表
+     * ============================================================ */
+    function renderListView() {
+        const ui = getUserInfo();
+        const teacher = isTeacher();
+        const ctx = contextKey();
+        const results = readResults();
+        const totalScore = QUESTION_DEFS.reduce((s, d) => s + d.score, 0);
+        let html = '<div class="hw-hero">'
+            + '<div class="hw-hero-title">📚 听辨作业</div>'
+            + '<div class="hw-hero-sub">共 ' + ASSIGNMENTS.length + ' 次作业，每次 ' + totalScore + ' 分；播放次数不限，点一次播一次。</div>'
+            + '<div class="hw-context">'
+            + '<span><b>学校：</b>' + esc(ui.school || '未填写') + '</span>'
+            + '<span><b>' + (teacher ? '编辑班级' : '专业班级') + '：</b>' + esc(currentClass() || '未设置') + '</span>'
+            + '<span><b>姓名：</b>' + esc(ui.name || '未填写') + '</span>'
+            + '</div></div>';
+
+        if (teacher) {
+            html += '<div class="hw-teacher-bar">'
+                + '<span class="hw-badge">任课教师</span>'
+                + '<label class="hw-class-field">当前编辑班级（年级班级）'
+                + '<input id="hw-teacher-class-input" class="hw-input" type="text" placeholder="如：2025级音乐学1班" value="' + esc(getTeacherClass()) + '">'
+                + '</label>'
+                + '<button class="btn" onclick="HomeworkApp.saveTeacherClass()">切换 / 保存班级</button>'
+                + '<button class="btn" onclick="HomeworkApp.fillDemo()">生成示例谱例</button>'
+                + '<button class="btn" onclick="HomeworkApp.exportBank()">导出本班作业包</button>'
+                + '<button class="btn" onclick="HomeworkApp.exportAll()">导出全部班级（站点包）</button>'
+                + '<button class="btn" onclick="HomeworkApp.importBankFile()">导入作业包</button>'
+                + '</div>'
+                + '<p class="hw-note">教师上传的谱例只对「当前编辑班级」生效；切换班级后可分别给不同年级 / 班级布置不同作业。学生端不显示任何编辑按钮。</p>';
+        } else {
+            html += '<p class="hw-note">' + (ctx
+                ? '作业按「学校 + 年级班级」区分，不同班级的作业互不通用。'
+                : '请先在首页填写并保存学校、专业班级与姓名，再进入作业。') + '</p>';
+        }
+
+        html += '<div class="hw-grid">';
+        ASSIGNMENTS.forEach(a => {
+            const configured = getConfiguredCount(a.id);
+            const r = results[a.id];
+            let status = '';
+            if (r) status = '已完成：<b>' + r.total + ' / ' + r.full + ' 分</b>';
+            else if (configured >= QUESTION_DEFS.length) status = '<span class="hw-ok">题库已就绪，可开始</span>';
+            else status = '<span class="hw-warn">已配置 ' + configured + '/' + QUESTION_DEFS.length + ' 题</span>';
+            const actionable = teacher || configured > 0;
+            html += '<div class="hw-card">'
+                + '<div class="hw-card-head"><h4>' + esc(a.name) + '</h4><span class="hw-card-tag">' + esc(a.tag) + '</span></div>'
+                + '<div class="hw-card-score">100<span>分</span></div>'
+                + '<p class="hw-card-sub">' + QUESTION_DEFS.map(d => d.short + d.score).join(' · ') + '</p>'
+                + '<p class="hw-card-status">' + status + '</p>'
+                + '<button class="btn primary hw-card-btn" ' + (actionable ? '' : 'disabled') + ' onclick="HomeworkApp.open(\'' + a.id + '\')">' + (r ? '再次练习' : '进入作业') + '</button>'
+                + '</div>';
+        });
+        html += '</div>';
+
+        if (!MC || typeof MC.play !== 'function') {
+            html += '<p class="hw-warn">未加载 MusicXML 核心库，无法播放与判分，请检查 lib/musicxml-core.js。</p>';
+        }
+        return html;
+    }
+
+    function renderHomeworkHome() {
+        const root = $('homework-app');
+        if (!root) return;
+        stopPlayback();
+        state.view = 'list';
+        state.assignmentId = null;
+        root.innerHTML = renderListView();
+        syncRemoteBank();
+    }
+
+    function saveTeacherClass() {
+        const input = $('hw-teacher-class-input');
+        const v = input ? input.value.trim() : '';
+        if (!v) { alert('请填写年级班级（如 2025级音乐学1班）'); return; }
+        setTeacherClass(v);
+        parsedCache.clear();
+        alert('已切换到：' + v + '\n该班级的作业独立保存，不会影响其他班级。');
+        renderHomeworkHome();
+    }
+
+    function openAssignment(aid) {
+        if (!contextKey()) {
+            alert(isTeacher() ? '请先设置「当前编辑班级」' : '请先在首页填写并保存学校、专业班级与姓名');
+            return;
+        }
+        state.assignmentId = aid;
+        state.currentIndex = 0;
+        state.answers = {};
+        state.pitchCursor = {};
+        state.timeSigAnswers = {};
+        state.rhythmCursor = {};
+        state.rhythmBars = {};
+        state.rhythmSeq = {};
+        state.playCounts = {};
+        state.teacherPreview = false;
+        state.startedAt = Date.now();
+        state.view = 'detail';
+        renderDetail();
+    }
+
+    function backToList() {
+        stopPlayback();
+        renderHomeworkHome();
+    }
+
+
+    /* ============================================================
+     * 二、作业作答（详情页）
+     * ============================================================ */
+    function renderDetail() {
+        const root = $('homework-app');
+        if (!root) return;
+        stopPlayback();
+        const a = currentAssignment();
+        if (!a) { renderHomeworkHome(); return; }
+        const def = currentDef();
+        const rec = getQuestionRecord(a.id, def.key);
+        const teacher = isTeacher();
+        const totalScore = QUESTION_DEFS.reduce((s, d) => s + d.score, 0);
+
+        let html = '<div class="hw-detail-head">'
+            + '<button class="btn" onclick="HomeworkApp.backToList()">← 返回作业列表</button>'
+            + '<div class="hw-detail-title">' + esc(a.name) + ' <span class="hw-detail-sub">（满分 ' + totalScore + ' 分）</span></div>'
+            + '<div class="hw-detail-class">' + esc(getSchool() || '—') + ' · ' + esc(currentClass() || '未设置') + '</div>'
+            + '</div>';
+
+        html += '<div class="exam-nav-bar hw-nav">';
+        QUESTION_DEFS.forEach((d, i) => {
+            const active = i === state.currentIndex ? ' active' : '';
+            const done = hasAnswer(qidOf(a.id, d.key), d);
+            const configured = !!getQuestionRecord(a.id, d.key);
+            html += '<button class="exam-nav-btn' + active + '" onclick="HomeworkApp.selectQuestion(' + i + ')">'
+                + '<span class="nav-q-num">第' + (i + 1) + '题</span>' + esc(d.short)
+                + (done ? '<span class="hw-nav-done">✓</span>' : (configured ? '' : '<span class="hw-nav-miss">!</span>'))
+                + '</button>';
+        });
+        html += '</div>';
+
+        const parsedNow = getParsedQuestion(a.id, def.key);
+        const invalidMsg = rec ? (!parsedNow ? 'MusicXML 解析失败，请重新上传' : validateParsed(def.key, parsedNow)) : '';
+        let teacherHint = '';
+        if (teacher && parsedNow) {
+            if (def.input === 'rhythm') {
+                teacherHint = '标准拍号 ' + def.timeSig + ' · ' + def.barCount + ' 小节';
+            } else if (def.input === 'melody') {
+                teacherHint = '标准：' + (parsedNow.keyName || parsedNow.keySpec || '—') + ' · ' + parsedNow.timeSig + ' · ' + def.barCount + ' 小节';
+            } else if (def.key === 'chord') {
+                teacherHint = def.itemCount + ' 个和弦 · 3/4 音 · 3 音题每音 1 分，4 音题每音 0.75 分';
+            } else {
+                teacherHint = def.itemCount + ' 个' + (def.key === 'single' ? '单音' : (def.key === 'interval' ? '音程' : '和弦')) + ' · 每音 ' + def.scorePerNote + ' 分';
+            }
+        }
+
+        html += '<div class="hw-q-card">'
+            + '<div class="hw-q-head">'
+            + '<div class="hw-q-title">第' + (state.currentIndex + 1) + '题 ' + esc(displayName(def))
+            + ' <span class="hw-q-score">（' + def.score + '分）</span></div>'
+            + '<div class="hw-q-state ' + (rec ? 'ok' : 'warn') + '">'
+            + (rec ? '已上传：' + esc(rec.fileName || 'MusicXML') : '尚未上传谱例') + '</div>'
+            + '</div>'
+            + '<div class="hw-q-toolbar">'
+            + '<button class="btn primary" onclick="HomeworkApp.play()" ' + (parsedNow ? '' : 'disabled') + '>▶ 播放（不限次数）</button>'
+            + '<button class="btn" onclick="HomeworkApp.stop()">⏹ 停止</button>'
+            + '<span class="hw-play-count" id="hw-play-count">已播放 ' + (state.playCounts[currentQid()] || 0) + ' 次</span>'
+            + (teacher
+                ? '<button class="btn hw-teacher-btn" onclick="HomeworkApp.importQuestion()">📥 上传 / 替换 MusicXML</button>'
+                + '<button class="btn" onclick="HomeworkApp.toggleTeacherAnswer()">' + (state.teacherPreview ? '隐藏标准答案' : '查看标准答案') + '</button>'
+                + '<button class="btn" onclick="HomeworkApp.clearQuestion()">🗑 清空该题谱例</button>'
+                : '')
+            + '</div>'
+            + '<p class="hw-q-tip">' + esc(def.tip) + '</p>'
+            + (invalidMsg ? '<p class="hw-warn">谱例不符合当前评分标准：' + esc(invalidMsg) + '。' + (teacher ? '请重新上传。' : '请联系任课教师重新上传。') + '</p>' : '')
+            + (teacherHint ? '<p class="hw-teacher-hint">教师参考：' + esc(teacherHint) + '</p>' : '');
+
+        if (teacher && state.teacherPreview) {
+            html += '<div class="hw-answer-label">标准答案（仅教师可见）</div>'
+                + '<div id="hw-answer-staff" class="exam-staff-container hw-staff"></div>';
+        }
+        html += '<div id="hw-selector-area" class="hw-selector-area"></div>';
+        html += '<div class="hw-answer-label">答题区（做题时不显示标准谱面）</div>'
+            + '<div id="hw-staff" class="exam-staff-container hw-staff"></div>'
+            + '<div id="hw-answer-summary" class="hw-answer-summary"></div>'
+            + '<div id="hw-input-area" class="hw-input-area"></div>'
+            + '</div>';
+
+        html += '<div class="hw-footer">'
+            + '<button class="btn" onclick="HomeworkApp.prevQuestion()" ' + (state.currentIndex === 0 ? 'disabled' : '') + '>上一题</button>'
+            + '<span class="hw-footer-pos">' + (state.currentIndex + 1) + ' / ' + QUESTION_DEFS.length + '</span>'
+            + '<button class="btn" onclick="HomeworkApp.nextQuestion()" ' + (state.currentIndex === QUESTION_DEFS.length - 1 ? 'disabled' : '') + '>下一题</button>'
+            + '<button class="btn primary hw-submit-btn" onclick="HomeworkApp.submit()">提交作业</button>'
+            + '</div>';
+
+        root.innerHTML = html;
+        renderCurrentQuestion();
+    }
+
+
+    function selectQuestion(i) {
+        if (i < 0 || i >= QUESTION_DEFS.length) return;
+        stopPlayback();
+        state.currentIndex = i;
+        state.teacherPreview = false;
+        renderDetail();
+    }
+
+    function prevQuestion() { selectQuestion(state.currentIndex - 1); }
+    function nextQuestion() { selectQuestion(state.currentIndex + 1); }
+
+    function renderCurrentQuestion() {
+        const a = currentAssignment();
+        if (!a) return;
+        const def = currentDef();
+        const parsed = getParsedQuestion(a.id, def.key);
+        renderSelectorArea(def);
+        renderStaffInto('hw-staff', parsed, false, blankStaffOptions(def, currentQid()));
+        if (isTeacher() && state.teacherPreview) {
+            renderStaffInto('hw-answer-staff', parsed, true, { perSystem: 5, systemH: 120 });
+        }
+        renderInputArea(parsed, def);
+        renderAnswerSummary();
+    }
+
+    // 小题 / 拍号 / 调号选择（放在五线谱上方，避免遮挡）
+    function renderSelectorArea(def) {
+        const el = $('hw-selector-area');
+        if (!el) return;
+        const qid = currentQid();
+        el.innerHTML = '';
+        if (!def) return;
+
+        if (def.input === 'pitch') {
+            ensureAnswerState(qid, def, getParsedQuestion(state.assignmentId, def.key));
+            const items = pitchAnswerItems(qid);
+            const cur = state.pitchCursor[qid] || 0;
+            let html = '<div class="hw-item-bar">';
+            for (let i = 0; i < def.itemCount; i++) {
+                const has = items[i] && items[i].length;
+                html += '<button class="hw-item-btn' + (i === cur ? ' active' : '') + (has ? ' done' : '')
+                    + '" onclick="HomeworkApp.selectPitchItem(' + i + ')">' + (i + 1) + '</button>';
+            }
+            html += '</div>';
+            el.innerHTML = html;
+            return;
+        }
+
+        if (def.input === 'rhythm') {
+            const selected = selectedTimeSig(qid);
+            el.innerHTML = '<div class="hw-selector-bar"><span class="hw-selector-label">拍号（2分）：</span>'
+                + tsButtonsHtml(selected)
+                + '<span class="hw-selector-status">' + (selected ? '已选 ' + esc(selected) : '尚未选择（可先写节奏）') + '</span></div>';
+            return;
+        }
+
+        if (def.input === 'melody') {
+            ensureAnswerState(qid, def, getParsedQuestion(state.assignmentId, def.key));
+            const st = melodyAnswerState(qid);
+            const selected = selectedTimeSig(qid);
+            el.innerHTML = '<div class="hw-selector-bar hw-melody-selectors">'
+                + '<label class="hw-key-field">调号（2分）：'
+                + '<select id="hw-key-select" onchange="HomeworkApp.setMelodyKey(this.value)">'
+                + '<option value="">未选择</option>'
+                + MELODY_KEY_OPTIONS.map(k => '<option value="' + esc(k.spec) + '"' + (k.spec === st.keySpec ? ' selected' : '') + '>' + esc(k.name) + '</option>').join('')
+                + '</select></label>'
+                + '<span class="hw-selector-label">拍号（2分）：</span>'
+                + tsButtonsHtml(selected)
+                + '<span class="hw-selector-status">' + (selected ? '已选 ' + esc(selected) : '尚未选择（可先写音符）') + '</span>'
+                + '</div>';
+        }
+    }
+
+    function blankStaffOptions(def, qid) {
+        if (!def) return {};
+        if (def.input === 'pitch') return { showKey: true, showTime: true, perSystem: 5, systemH: 120 };
+        if (def.input === 'rhythm') {
+            const ts = selectedTimeSig(qid);
+            return { showKey: false, showTime: !!ts, timeSig: ts || def.timeSig, perSystem: 4, systemH: 120 };
+        }
+        const st = melodyAnswerState(qid);
+        const ts = selectedTimeSig(qid);
+        return {
+            showKey: !!st.keySpec,
+            showTime: !!ts,
+            keySpec: st.keySpec || 'C',
+            timeSig: ts || '4/4',
+            perSystem: 4,
+            systemH: 120
+        };
+    }
+
+    function renderStaffInto(elId, parsed, showNotes, opts) {
+        const el = $(elId);
+        if (!el) return;
+        el.innerHTML = '';
+        if (!parsed) {
+            el.innerHTML = '<div class="hw-empty">该题尚未配置谱例'
+                + (isTeacher() ? '，请点击上方「上传 / 替换 MusicXML」' : '，请联系任课教师上传') + '</div>';
+            return;
+        }
+        const o = opts || {};
+        let src = parsed;
+        if (!showNotes && (o.timeSig !== undefined || o.keySpec !== undefined)) {
+            src = Object.assign({}, parsed, {
+                keySpec: o.keySpec !== undefined ? o.keySpec : parsed.keySpec,
+                timeSig: o.timeSig !== undefined ? o.timeSig : parsed.timeSig
+            });
+        }
+        try {
+            MC.renderStaff(el, src, {
+                showNotes: !!showNotes,
+                clef: parsed.clef || 'treble',
+                maxWidth: 960,
+                perSystem: o.perSystem,
+                systemH: o.systemH,
+                keySpec: !showNotes && o.showKey === false ? false : true,
+                timeSig: !showNotes && o.showTime === false ? false : true
+            });
+        } catch (e) {
+            el.innerHTML = '<div class="hw-empty">五线谱渲染失败：' + esc(e && e.message ? e.message : e) + '</div>';
+        }
+    }
+
+    function durLabel(beats) {
+        const d = MELODY_DURATIONS.find(x => Math.abs(x.beats - beats) < 0.01);
+        return d ? d.label : (Math.round(beats * 100) / 100) + '拍';
+    }
+
+    function renderAnswerSummary() {
+        const el = $('hw-answer-summary');
+        if (!el) return;
+        const def = currentDef();
+        const qid = currentQid();
+        let text = '尚未作答';
+
+        if (def.input === 'pitch') {
+            const items = pitchAnswerItems(qid);
+            const answered = items.filter(a => a && a.length).length;
+            text = '已答 ' + answered + '/' + def.itemCount + ' 个　'
+                + items.map((arr, i) => (i + 1) + '.' + (arr && arr.length
+                    ? arr.slice().sort((x, y) => x - y).map(MC.midiName).join('+')
+                    : '—')).join('  ');
+        } else if (def.input === 'rhythm') {
+            const bars = state.rhythmBars[qid] || [];
+            text = '拍号：' + (selectedTimeSig(qid) || '未选择') + '；小节：'
+                + bars.map((b, i) => (i + 1) + (b.length ? '✓' : '—')).join(' ');
+        } else {
+            const st = melodyAnswerState(qid);
+            const restCount = st.notes.filter(n => n.rest).length;
+            text = '调号：' + (st.keySpec ? (st.keyName || keyNameForSpec(st.keySpec)) : '未选择')
+                + '；拍号：' + (selectedTimeSig(qid) || '未选择')
+                + '；已输入 ' + (st.notes.length - restCount) + ' 个音'
+                + (restCount ? '、' + restCount + ' 个休止' : '');
+        }
+        el.innerHTML = '<span class="hw-answer-title">你的作答：</span>' + esc(text);
+    }
+
+
+    /* ============================================================
+     * 三、播放与作答输入
+     * ============================================================ */
+    function stopPlayback() {
+        if (state.playHandle) {
+            try { state.playHandle.stop(); } catch (e) { }
+            state.playHandle = null;
+        }
+    }
+
+    function playCurrent() {
+        const a = currentAssignment();
+        const def = currentDef();
+        if (!a || !def) return;
+        const parsed = getParsedQuestion(a.id, def.key);
+        if (!parsed) { alert('该题尚未配置 MusicXML 谱例'); return; }
+        stopPlayback();
+        try {
+            MC.unlockAudio();
+            const handle = MC.play(parsed, {
+                withTonic: def.type === 'melody',
+                timbre: def.timbre || 'piano',
+                gain: 0.5
+            });
+            state.playHandle = handle;
+            if (handle && handle.finished && typeof handle.finished.then === 'function') {
+                handle.finished.then(() => { if (state.playHandle === handle) state.playHandle = null; });
+            }
+            const qid = currentQid();
+            state.playCounts[qid] = (state.playCounts[qid] || 0) + 1;
+            updatePlayCount();
+        } catch (e) {
+            alert('播放失败：' + (e && e.message ? e.message : e));
+        }
+    }
+
+    function updatePlayCount() {
+        const el = $('hw-play-count');
+        if (el) el.textContent = '已播放 ' + (state.playCounts[currentQid()] || 0) + ' 次';
+    }
+
+    function renderInputArea(parsed, def) {
+        const el = $('hw-input-area');
+        if (!el) return;
+        el.innerHTML = '';
+        if (!parsed) return;
+        if (def.input === 'pitch') renderPitchInput(parsed, def);
+        else if (def.input === 'rhythm') renderRhythmInput(parsed, def);
+        else renderMelodyInput(parsed, def);
+    }
+
+    /* ---------- 单音 / 音程 / 和弦：按小题逐个点选 ---------- */
+    function pitchItemMaxNotes(def, parsed, idx) {
+        const exp = parsed ? expectedPitchItems(parsed)[idx] : null;
+        if (exp && exp.midis.length) return exp.midis.length;
+        return def.maxNotes || def.notesPerItem || 1;
+    }
+
+    function renderPitchInput(parsed, def) {
+        const el = $('hw-input-area');
+        if (!el) return;
+        const qid = currentQid();
+        ensureAnswerState(qid, def, parsed);
+        const items = pitchAnswerItems(qid);
+        const cur = state.pitchCursor[qid] || 0;
+        const unit = def.key === 'single' ? '音' : (def.key === 'interval' ? '音程' : '和弦');
+        const maxNotes = pitchItemMaxNotes(def, parsed, cur);
+        const curNotes = (items[cur] || []).slice().sort((a, b) => a - b);
+
+        let html = '<div class="hw-item-status">第 ' + (cur + 1) + ' / ' + def.itemCount + ' 个' + unit
+            + ' · 已选 ' + curNotes.length + ' / ' + maxNotes + ' 个音'
+            + (curNotes.length ? '：' + esc(curNotes.map(MC.midiName).join(' + ')) : '')
+            + '</div>';
+        html += '<div class="hw-piano-head">在钢琴上点出第 ' + (cur + 1) + ' 个' + unit
+            + '（最多 ' + maxNotes + ' 个音；再次点击已选音可取消）</div>'
+            + '<div id="hw-piano"></div>';
+        html += '<div class="hw-inline-actions">'
+            + '<button class="btn" onclick="HomeworkApp.clearPitchItem()">清空当前小题</button>'
+            + '<button class="btn" onclick="HomeworkApp.nextPitchItem()">下一小题 →</button>'
+            + '</div>';
+        el.innerHTML = html;
+
+        const selected = new Set(curNotes.map(m => MC.midiName(m)));
+        if (typeof renderSharedPiano === 'function') {
+            renderSharedPiano($('hw-piano'), {
+                onNotePress: n => handlePitchInput(n),
+                selectedNotes: selected,
+                pianoId: 'hw-piano'
+            });
+        } else {
+            el.innerHTML = '<div class="hw-empty">钢琴键盘组件未加载</div>';
+        }
+    }
+
+    function selectPitchItem(i) {
+        const def = currentDef();
+        if (!def || def.input !== 'pitch') return;
+        if (i < 0 || i >= def.itemCount) return;
+        state.pitchCursor[currentQid()] = i;
+        renderSelectorArea(def);
+        renderPitchInput(getParsedQuestion(state.assignmentId, def.key) || {}, def);
+        renderAnswerSummary();
+    }
+
+    function nextPitchItem() {
+        const def = currentDef();
+        if (!def || def.input !== 'pitch') return;
+        const qid = currentQid();
+        const cur = state.pitchCursor[qid] || 0;
+        state.pitchCursor[qid] = Math.min(def.itemCount - 1, cur + 1);
+        renderSelectorArea(def);
+        renderPitchInput(getParsedQuestion(state.assignmentId, def.key) || {}, def);
+        renderAnswerSummary();
+    }
+
+    function clearPitchItem() {
+        const def = currentDef();
+        if (!def || def.input !== 'pitch') return;
+        const qid = currentQid();
+        ensureAnswerState(qid, def, getParsedQuestion(state.assignmentId, def.key));
+        const cur = state.pitchCursor[qid] || 0;
+        const st = state.answers[qid];
+        if (st && st.items) st.items[cur] = [];
+        renderSelectorArea(def);
+        renderPitchInput(getParsedQuestion(state.assignmentId, def.key) || {}, def);
+        renderAnswerSummary();
+    }
+
+    function handlePitchInput(noteName) {
+        const def = currentDef();
+        if (!def || def.input !== 'pitch') return;
+        const midi = MC.pitchToMidi(noteName);
+        if (midi == null) return;
+        const qid = currentQid();
+        const parsed = getParsedQuestion(state.assignmentId, def.key);
+        ensureAnswerState(qid, def, parsed);
+        const st = state.answers[qid];
+        const idx = state.pitchCursor[qid] || 0;
+        const maxNotes = pitchItemMaxNotes(def, parsed, idx);
+        let arr = (st.items[idx] || []).slice();
+
+        if (def.key === 'single') {
+            st.items[idx] = [midi];
+            if (idx < def.itemCount - 1) state.pitchCursor[qid] = idx + 1;
+        } else {
+            const pos = arr.indexOf(midi);
+            if (pos >= 0) {
+                arr.splice(pos, 1);
+            } else {
+                if (arr.length >= maxNotes) arr.shift();
+                arr.push(midi);
+            }
+            arr.sort((x, y) => x - y);
+            st.items[idx] = arr;
+            if (pos < 0 && arr.length === maxNotes && idx < def.itemCount - 1) {
+                state.pitchCursor[qid] = idx + 1;
+            }
+        }
+        renderSelectorArea(def);
+        renderPitchInput(parsed || {}, def);
+        renderAnswerSummary();
+    }
+
+
+    /* ---------- 2/4、3/4 节奏：按拍填入节奏型 ---------- */
+    function getRhythmMap(pattern) {
+        if (HW_RHYTHM_EXTRA[pattern]) return HW_RHYTHM_EXTRA[pattern];
+        if (typeof RHYTHM_DURATION_MAP !== 'undefined' && RHYTHM_DURATION_MAP && RHYTHM_DURATION_MAP[pattern]) {
+            return RHYTHM_DURATION_MAP[pattern];
+        }
+        return null;
+    }
+
+    function allRhythmPatterns() {
+        const out = {};
+        if (typeof RHYTHM_DURATION_MAP !== 'undefined' && RHYTHM_DURATION_MAP) {
+            Object.keys(RHYTHM_DURATION_MAP).forEach(k => {
+                out[k] = RHYTHM_DURATION_MAP[k].map(e => ({ beats: e.beats || 0, rest: !!e.rest }));
+            });
+        }
+        Object.keys(HW_RHYTHM_EXTRA).forEach(k => {
+            out[k] = HW_RHYTHM_EXTRA[k].map(e => ({ beats: e.beats || 0, rest: !!e.rest }));
+        });
+        return out;
+    }
+
+    function rhythmNeed(pattern) {
+        const map = getRhythmMap(pattern);
+        if (!map) return 0;
+        return map.reduce((s, ev) => s + (ev.beats || 0), 0);
+    }
+
+    function entryEnd(entry) { return entry.beat + rhythmNeed(entry.pattern); }
+
+    function ensureRhythm(qid, parsed) {
+        const barCount = Math.max(1, Math.min(16, (parsed && parsed.measures && parsed.measures.length) || 4));
+        const existing = state.rhythmBars[qid];
+        if (!existing || existing.length !== barCount) {
+            state.rhythmBars[qid] = Array.from({ length: barCount }, () => []);
+            state.rhythmSeq[qid] = [];
+            state.rhythmCursor[qid] = { bar: 0, beat: 0 };
+            state.answers[qid] = [];
+        }
+    }
+
+    function rhythmBarNotesFromBars(bars, barIndex, bpb) {
+        const entries = (bars && bars[barIndex]) || [];
+        const notes = [];
+        entries.slice().sort((a, b) => a.beat - b.beat).forEach(entry => {
+            const map = getRhythmMap(entry.pattern) || [];
+            let beat = barIndex * bpb + entry.beat;
+            map.forEach(ev => {
+                if (!ev.rest) {
+                    notes.push({
+                        beat: Math.round(beat * 100) / 100,
+                        durBeats: Math.round((ev.beats || 0) * 100) / 100,
+                        midi: 72
+                    });
+                }
+                beat += ev.beats || 0;
+            });
+        });
+        return notes;
+    }
+
+    function rhythmBarTextFromBars(bars, barIndex) {
+        const entries = ((bars && bars[barIndex]) || []).slice().sort((a, b) => a.beat - b.beat);
+        return entries.length ? entries.map(e => e.pattern).join(' | ') : '空';
+    }
+
+    function rhythmDurLabel(beats) {
+        const b = Math.round((beats || 0) * 100) / 100;
+        const map = [
+            [4, '全音'], [3, '附点二分'], [2, '二分'], [1.5, '附点四分'], [1, '四分'],
+            [0.75, '附点八分'], [0.5, '八分'], [0.25, '十六分'], [1 / 3, '三连音']
+        ];
+        for (let i = 0; i < map.length; i++) {
+            if (Math.abs(map[i][0] - b) < 0.02) return map[i][1];
+        }
+        return b + '拍';
+    }
+
+    function rhythmNotesText(notes) {
+        if (!notes || !notes.length) return '空';
+        return notes.slice().sort((a, b) => a.beat - b.beat)
+            .map(n => (n.rest ? '休止' : '') + rhythmDurLabel(n.durBeats)).join(' ');
+    }
+
+    function rebuildRhythmAnswer(qid, parsed) {
+        const bpb = (parsed && parsed.beatsPerMeasure) || 2;
+        const bars = state.rhythmBars[qid] || [];
+        const notes = [];
+        bars.forEach((entries, bi) => {
+            rhythmBarNotesFromBars(bars, bi, bpb).forEach(n => notes.push(n));
+        });
+        state.answers[qid] = notes;
+    }
+
+    function tsButtonsHtml(selected) {
+        return '<span class="hw-ts-buttons">' + MELODY_TS_OPTIONS.map(ts =>
+            '<button class="hw-ts-btn' + (ts === selected ? ' active' : '') + '" onclick="HomeworkApp.setTimeSig(\'' + ts + '\')">' + ts + '</button>'
+        ).join('') + '</span>';
+    }
+
+    function setTimeSig(ts) {
+        const def = currentDef();
+        if (!def) return;
+        const qid = currentQid();
+        state.timeSigAnswers[qid] = ts;
+        renderCurrentQuestion();
+    }
+
+    function renderRhythmInput(parsed, def) {
+        const el = $('hw-input-area');
+        if (!el) return;
+        const qid = currentQid();
+        ensureRhythm(qid, parsed);
+        const bars = state.rhythmBars[qid];
+        const bpb = parsed.beatsPerMeasure || parseInt(parsed.timeSig.split('/')[0], 10) || 2;
+        const cur = state.rhythmCursor[qid] || { bar: 0, beat: 0 };
+        const selected = selectedTimeSig(qid);
+        const list1 = (typeof EXAM_RHYTHM_1BEAT !== 'undefined' && Array.isArray(EXAM_RHYTHM_1BEAT)) ? EXAM_RHYTHM_1BEAT : FALLBACK_RHYTHM_1;
+        const list2 = (typeof EXAM_RHYTHM_2BEAT !== 'undefined' && Array.isArray(EXAM_RHYTHM_2BEAT)) ? EXAM_RHYTHM_2BEAT : FALLBACK_RHYTHM_2;
+
+        const posText = cur.beat >= bpb - 1e-6
+            ? ('第' + (cur.bar + 1) + '小节已填满')
+            : ('第' + (cur.bar + 1) + '小节 · 第' + (Math.floor(cur.beat) + 1) + '拍');
+
+        let html = '<div class="hw-rhythm-head">当前输入位置：' + esc(posText) + '</div>';
+        html += '<div class="hw-rhythm-bars">';
+        bars.forEach((entries, i) => {
+            const chips = entries.slice().sort((a, b) => a.beat - b.beat).map(e =>
+                '<span class="hw-rhythm-chip">' + esc(e.pattern) + '<i>' + (Math.floor(e.beat) + 1) + '拍</i></span>'
+            ).join('');
+            html += '<div class="hw-rhythm-bar' + (i === cur.bar ? ' active' : '') + '">'
+                + '<span class="hw-rhythm-bar-label">第' + (i + 1) + '小节</span>'
+                + '<span class="hw-rhythm-bar-body">' + (chips || '<i class="hw-rhythm-empty">空</i>') + '</span>'
+                + '</div>';
+        });
+        html += '</div>';
+
+        html += '<div class="hw-pattern-group"><div class="hw-pattern-title">1 拍节奏型</div><div class="hw-pattern-buttons">';
+        list1.filter(p => getRhythmMap(p)).forEach(p => {
+            html += '<button class="hw-pattern-btn" onclick="HomeworkApp.rhythmInsert(\'' + esc(p) + '\')">' + esc(p) + '</button>';
+        });
+        html += '</div></div>';
+
+        html += '<div class="hw-pattern-group"><div class="hw-pattern-title">2 拍节奏型</div><div class="hw-pattern-buttons">';
+        list2.filter(p => getRhythmMap(p)).forEach(p => {
+            html += '<button class="hw-pattern-btn" onclick="HomeworkApp.rhythmInsert(\'' + esc(p) + '\')">' + esc(p) + '</button>';
+        });
+        html += '</div></div>';
+
+        html += '<div class="hw-pattern-group"><div class="hw-pattern-title">单音符 / 休止（自由时值）</div><div class="hw-pattern-buttons">';
+        Object.keys(HW_RHYTHM_EXTRA).forEach(p => {
+            html += '<button class="hw-pattern-btn' + (HW_RHYTHM_EXTRA[p][0].rest ? ' hw-rest-btn' : '') + '" onclick="HomeworkApp.rhythmInsert(\'' + esc(p) + '\')">' + esc(p) + '</button>';
+        });
+        html += '</div></div>';
+
+        html += '<div class="hw-inline-actions">'
+            + '<button class="btn" onclick="HomeworkApp.rhythmUndo()">↩ 撤销上一个</button>'
+            + '<button class="btn" onclick="HomeworkApp.rhythmClear()">清空本题</button>'
+            + '</div>';
+        el.innerHTML = html;
+    }
+
+
+    function handleRhythmInsert(pattern) {
+        const def = currentDef();
+        if (!def || def.input !== 'rhythm') return;
+        const parsed = getParsedQuestion(state.assignmentId, def.key);
+        if (!parsed) return;
+        const qid = currentQid();
+        ensureRhythm(qid, parsed);
+        const bars = state.rhythmBars[qid];
+        const bpb = parsed.beatsPerMeasure || parseInt(parsed.timeSig.split('/')[0], 10) || 2;
+        const need = rhythmNeed(pattern);
+        if (!need) return;
+
+        const cur = state.rhythmCursor[qid] || { bar: 0, beat: 0 };
+        let barIdx = cur.bar;
+        let beat = cur.beat;
+        let guard = 0;
+        while (guard++ < 128) {
+            if (barIdx >= bars.length) { alert('最后一小节已填满，请撤销或清空后重填'); return; }
+            if (beat + need > bpb + 1e-6) { barIdx += 1; beat = 0; continue; }
+            const conflicts = bars[barIdx].filter(e => beat < entryEnd(e) - 1e-6 && entryEnd(e) > beat + 1e-6);
+            if (conflicts.length) {
+                const ids = conflicts.map(c => c.id);
+                bars[barIdx] = bars[barIdx].filter(e => ids.indexOf(e.id) < 0);
+                state.rhythmSeq[qid] = (state.rhythmSeq[qid] || []).filter(id => ids.indexOf(id) < 0);
+                continue;
+            }
+            break;
+        }
+
+        const id = ++state.rhythmSeqId;
+        bars[barIdx].push({ id: id, pattern: pattern, beat: beat });
+        bars[barIdx].sort((a, b) => a.beat - b.beat);
+        if (!state.rhythmSeq[qid]) state.rhythmSeq[qid] = [];
+        state.rhythmSeq[qid].push(id);
+
+        const next = beat + need;
+        if (next >= bpb - 1e-6) {
+            state.rhythmCursor[qid] = (barIdx + 1 < bars.length)
+                ? { bar: barIdx + 1, beat: 0 }
+                : { bar: barIdx, beat: bpb };
+        } else {
+            state.rhythmCursor[qid] = { bar: barIdx, beat: next };
+        }
+
+        rebuildRhythmAnswer(qid, parsed);
+        renderRhythmInput(parsed, def);
+        renderAnswerSummary();
+    }
+
+    function rhythmUndo() {
+        const def = currentDef();
+        if (!def || def.input !== 'rhythm') return;
+        const parsed = getParsedQuestion(state.assignmentId, def.key);
+        if (!parsed) return;
+        const qid = currentQid();
+        ensureRhythm(qid, parsed);
+        const seq = state.rhythmSeq[qid] || [];
+        if (!seq.length) return;
+        const id = seq.pop();
+        const bars = state.rhythmBars[qid];
+        let foundBar = -1;
+        let foundBeat = 0;
+        for (let bi = 0; bi < bars.length; bi++) {
+            const idx = bars[bi].findIndex(e => e.id === id);
+            if (idx >= 0) {
+                foundBar = bi;
+                foundBeat = bars[bi][idx].beat;
+                bars[bi].splice(idx, 1);
+                break;
+            }
+        }
+        if (foundBar >= 0) state.rhythmCursor[qid] = { bar: foundBar, beat: foundBeat };
+        rebuildRhythmAnswer(qid, parsed);
+        renderRhythmInput(parsed, def);
+        renderAnswerSummary();
+    }
+
+    function rhythmClear() {
+        const def = currentDef();
+        if (!def || def.input !== 'rhythm') return;
+        const parsed = getParsedQuestion(state.assignmentId, def.key);
+        if (!parsed) return;
+        const qid = currentQid();
+        ensureRhythm(qid, parsed);
+        state.rhythmBars[qid] = state.rhythmBars[qid].map(() => []);
+        state.rhythmSeq[qid] = [];
+        state.rhythmCursor[qid] = { bar: 0, beat: 0 };
+        state.answers[qid] = [];
+        state.timeSigAnswers[qid] = '';
+        renderCurrentQuestion();
+    }
+
+
+    /* ---------- 旋律：选时值 + 钢琴逐音输入 ---------- */
+    function renderMelodyInput(parsed, def) {
+        const el = $('hw-input-area');
+        if (!el) return;
+        const qid = currentQid();
+        ensureAnswerState(qid, def, parsed);
+        const st = melodyAnswerState(qid);
+        const selectedTS = selectedTimeSig(qid);
+
+        let html = '<div class="hw-melody-head"><span class="hw-melody-label">当前时值：</span>';
+        MELODY_DURATIONS.forEach(d => {
+            const active = Math.abs(state.melodyDur - d.beats) < 0.01 ? ' active' : '';
+            html += '<button class="hw-dur-btn' + active + '" onclick="HomeworkApp.setMelodyDur(' + d.beats + ',\'' + d.label + '\')">' + d.label + '</button>';
+        });
+        html += '</div>';
+
+        html += '<div class="hw-melody-head"><span class="hw-melody-label">插入休止：</span>';
+        MELODY_RESTS.forEach(r => {
+            html += '<button class="hw-dur-btn hw-rest-dur" onclick="HomeworkApp.melodyRest(' + r.beats + ',\'' + r.label + '\')">' + r.label + '</button>';
+        });
+        html += '</div>';
+
+        html += '<div class="hw-melody-list">' + (st.notes.length
+            ? st.notes.map((n, i) => n.rest
+                ? '<span class="hw-note-chip hw-rest-chip">' + (i + 1) + '. 休止 <em>' + durLabel(n.durBeats) + '</em></span>'
+                : '<span class="hw-note-chip">' + (i + 1) + '. ' + MC.midiName(n.midi) + ' <em>' + durLabel(n.durBeats) + '</em></span>').join('')
+            : '<span class="hw-empty-inline">尚未输入音符</span>') + '</div>';
+
+        html += '<div class="hw-piano-head">点击钢琴键追加音符（当前时值：' + esc(state.melodyDurLabel) + '）</div><div id="hw-piano"></div>';
+        html += '<div class="hw-inline-actions">'
+            + '<button class="btn" onclick="HomeworkApp.melodyUndo()">↩ 撤销最后一个</button>'
+            + '<button class="btn" onclick="HomeworkApp.melodyClear()">清空本题</button>'
+            + '</div>';
+        el.innerHTML = html;
+
+        if (typeof renderSharedPiano === 'function') {
+            renderSharedPiano($('hw-piano'), {
+                onNotePress: n => handleMelodyInput(n),
+                selectedNotes: new Set(),
+                pianoId: 'hw-piano'
+            });
+        }
+    }
+
+    function setMelodyDur(beats, label) {
+        state.melodyDur = beats;
+        state.melodyDurLabel = label;
+        const def = currentDef();
+        const parsed = getParsedQuestion(state.assignmentId, def.key);
+        renderMelodyInput(parsed || {}, def);
+        renderAnswerSummary();
+    }
+
+    function setMelodyKey(spec) {
+        const def = currentDef();
+        if (!def || def.input !== 'melody') return;
+        const qid = currentQid();
+        ensureAnswerState(qid, def, getParsedQuestion(state.assignmentId, def.key));
+        const st = melodyAnswerState(qid);
+        st.keySpec = spec || '';
+        st.keyName = spec ? keyNameForSpec(spec) : '';
+        renderCurrentQuestion();
+    }
+
+    function handleMelodyInput(noteName) {
+        const def = currentDef();
+        if (!def || def.input !== 'melody') return;
+        const midi = MC.pitchToMidi(noteName);
+        if (midi == null) return;
+        const qid = currentQid();
+        const parsed = getParsedQuestion(state.assignmentId, def.key);
+        ensureAnswerState(qid, def, parsed);
+        const st = melodyAnswerState(qid);
+        const notes = st.notes;
+        if (notes.length >= 96) { alert('本题音符过多（上限 96 个）'); return; }
+        const bpb = parseInt((selectedTimeSig(qid) || (parsed && parsed.timeSig) || '4/4').split('/')[0], 10) || 4;
+        const cursor = notes.reduce((s, n) => s + (n.durBeats || 0), 0);
+        if (cursor >= def.barCount * bpb - 1e-6) {
+            alert('已达到 ' + def.barCount + ' 小节上限，请先撤销或清空');
+            return;
+        }
+        notes.push({ beat: Math.round(cursor * 100) / 100, durBeats: state.melodyDur, midi: midi });
+        renderMelodyInput(parsed || {}, def);
+        renderAnswerSummary();
+    }
+
+    function melodyRest(beats, label) {
+        const def = currentDef();
+        if (!def || def.input !== 'melody') return;
+        const qid = currentQid();
+        const parsed = getParsedQuestion(state.assignmentId, def.key);
+        ensureAnswerState(qid, def, parsed);
+        const st = melodyAnswerState(qid);
+        const notes = st.notes;
+        if (notes.length >= 96) { alert('本题音符过多（上限 96 个）'); return; }
+        const bpb = parseInt((selectedTimeSig(qid) || (parsed && parsed.timeSig) || '4/4').split('/')[0], 10) || 4;
+        const cursor = notes.reduce((s, n) => s + (n.durBeats || 0), 0);
+        if (cursor >= def.barCount * bpb - 1e-6) {
+            alert('已达到 ' + def.barCount + ' 小节上限，请先撤销或清空');
+            return;
+        }
+        notes.push({ beat: Math.round(cursor * 100) / 100, durBeats: beats, midi: null, rest: true });
+        renderMelodyInput(parsed || {}, def);
+        renderAnswerSummary();
+    }
+
+    function melodyUndo() {
+        const def = currentDef();
+        if (!def || def.input !== 'melody') return;
+        const qid = currentQid();
+        const st = melodyAnswerState(qid);
+        st.notes.pop();
+        renderMelodyInput(getParsedQuestion(state.assignmentId, def.key) || {}, def);
+        renderAnswerSummary();
+    }
+
+    function melodyClear() {
+        const def = currentDef();
+        if (!def || def.input !== 'melody') return;
+        const qid = currentQid();
+        ensureAnswerState(qid, def, getParsedQuestion(state.assignmentId, def.key));
+        const st = melodyAnswerState(qid);
+        st.notes = [];
+        st.keySpec = '';
+        st.keyName = '';
+        state.timeSigAnswers[qid] = '';
+        renderCurrentQuestion();
+    }
+
+
+    /* ============================================================
+     * 四、判分与结束页
+     * ============================================================ */
+    /* ============================================================
+     * 四、判分（与综合考试计分标准一致）
+     * ============================================================ */
+    function midiListText(arr) {
+        return (arr && arr.length) ? arr.slice().sort((a, b) => a - b).map(MC.midiName).join(' + ') : '未填';
+    }
+
+    function expectedPitchItems(parsed) {
+        const out = [];
+        (parsed.measures || []).forEach((m, mi) => {
+            const midis = (m.notes || []).filter(n => !n.rest && n.midi != null)
+                .map(n => n.midi).sort((a, b) => a - b);
+            if (midis.length) out.push({ measure: mi, midis: midis });
+        });
+        return out;
+    }
+
+    function matchMidiMultiset(expected, answer) {
+        const pool = (answer || []).slice();
+        let hit = 0;
+        (expected || []).forEach(m => {
+            const idx = pool.indexOf(m);
+            if (idx >= 0) { hit++; pool.splice(idx, 1); }
+        });
+        return hit;
+    }
+
+    // 单音 / 音程 / 和弦：每音 1 分（按小题逐个计分）
+    function scorePitchQuestion(def, parsed, answerState) {
+        const expItems = expectedPitchItems(parsed);
+        const answerItems = (answerState && answerState.items) || [];
+        const items = [];
+        let got = 0, hitNotes = 0, expectedNotes = 0;
+        for (let i = 0; i < def.itemCount; i++) {
+            const exp = expItems[i] ? expItems[i].midis : [];
+            const user = (answerItems[i] || []).slice().sort((a, b) => a - b);
+            const itemFull = def.key === 'chord'
+                ? (def.itemFull || 3)
+                : (def.notesPerItem * def.scorePerNote);
+            const notePoints = exp.length ? itemFull / exp.length : 0;
+            const hit = exp.length ? matchMidiMultiset(exp, user) : 0;
+            const itemGot = Math.round(hit * notePoints * 100) / 100;
+            hitNotes += hit;
+            expectedNotes += exp.length;
+            items.push({
+                index: i, user: user, correct: exp,
+                got: itemGot, full: itemFull,
+                ok: exp.length > 0 && itemGot >= itemFull - 1e-6
+            });
+            got += itemGot;
+        }
+        const full = def.score;
+        got = Math.min(got, full);
+        const detail = def.key === 'chord'
+            ? '和弦音命中 ' + hitNotes + '/' + expectedNotes + '（3 音题每音 1 分，4 音题每音 0.75 分）'
+            : '音符命中 ' + hitNotes + '/' + expectedNotes + '（每音 ' + def.scorePerNote + ' 分）';
+        return {
+            got: Math.round(got * 100) / 100,
+            full: full,
+            items: items,
+            detail: detail
+        };
+    }
+
+    // 节奏：拍号 2 分 + 每小节 2 分（拍号错则小节不得分，与综合考试一致）
+    function scoreRhythmQuestion(def, parsed, answer) {
+        const selectedTS = (answer && answer.timeSig) || '';
+        const tsOk = selectedTS === parsed.timeSig;
+        const bpb = parsed.beatsPerMeasure || parseInt(parsed.timeSig.split('/')[0], 10) || 2;
+        const bars = (answer && answer.bars) || null;
+        const flatNotes = (answer && answer.notes) || [];
+        let got = tsOk ? def.scoreTimeSig : 0;
+        const barResults = [];
+        for (let i = 0; i < def.barCount; i++) {
+            const expAll = (parsed.measures[i] && parsed.measures[i].notes) || [];
+            const expSounded = expAll.filter(n => !n.rest && n.midi != null)
+                .map(n => ({ beat: n.beat, durBeats: n.durBeats, midi: n.midi }));
+            const ans = bars
+                ? rhythmBarNotesFromBars(bars, i, bpb)
+                : flatNotes.filter(n => Math.floor((n.beat || 0) / bpb) === i);
+            const cmp = MC.compare('rhythm', expSounded, ans, { full: def.scorePerBar, tolerance: 0.26 });
+            const barOk = tsOk && ((expSounded.length === 0 && ans.length === 0) || cmp.ratio >= 0.999);
+            const barGot = barOk ? def.scorePerBar : 0;
+            got += barGot;
+            barResults.push({
+                bar: i,
+                user: bars ? rhythmBarTextFromBars(bars, i) : rhythmNotesText(ans),
+                correct: rhythmNotesText(expAll),
+                ok: barOk, got: barGot, full: def.scorePerBar
+            });
+        }
+        const hitBars = barResults.filter(b => b.ok).length;
+        return {
+            got: Math.round(got * 10) / 10,
+            full: def.score,
+            tsOk: tsOk,
+            selectedTS: selectedTS,
+            correctTS: parsed.timeSig,
+            barResults: barResults,
+            detail: '拍号 ' + (tsOk ? def.scoreTimeSig : 0) + '/' + def.scoreTimeSig
+                + '；小节命中 ' + hitBars + '/' + def.barCount
+                + '（每小节 ' + def.scorePerBar + ' 分）'
+        };
+    }
+
+    function melodyNotesText(notes) {
+        if (!notes || !notes.length) return '空';
+        return notes.slice().sort((a, b) => a.beat - b.beat)
+            .map(n => n.rest ? ('休止(' + durLabel(n.durBeats) + ')') : (MC.midiName(n.midi) + '(' + durLabel(n.durBeats) + ')')).join(' ');
+    }
+
+    // 旋律：调号 2 分 + 拍号 2 分 + 每小节 2 分（拍号错则小节不得分）
+    function scoreMelodyQuestion(def, parsed, answer) {
+        const selectedKey = (answer && answer.keySpec) || '';
+        const selectedTS = (answer && answer.timeSig) || '';
+        const notes = (answer && answer.notes) || [];
+        const keyOk = selectedKey === parsed.keySpec;
+        const tsOk = selectedTS === parsed.timeSig;
+        let got = (keyOk ? def.scoreKey : 0) + (tsOk ? def.scoreTimeSig : 0);
+
+        const bpb = parseInt(((selectedTS || parsed.timeSig) || '4/4').split('/')[0], 10) || parsed.beatsPerMeasure || 4;
+        const bars = Array.from({ length: def.barCount }, () => []);
+        notes.slice().sort((a, b) => a.beat - b.beat).forEach(n => {
+            const i = Math.floor((n.beat || 0) / bpb);
+            if (i >= 0 && i < bars.length) bars[i].push(n);
+        });
+
+        const barResults = [];
+        for (let i = 0; i < def.barCount; i++) {
+            const exp = ((parsed.measures[i] && parsed.measures[i].notes) || [])
+                .filter(n => !n.rest && n.midi != null)
+                .map(n => ({ beat: n.beat, durBeats: n.durBeats, midi: n.midi }));
+            const cmp = MC.compare('melody', exp, bars[i].filter(n => !n.rest && n.midi != null), { full: def.scorePerBar, tolerance: 0.26, octaveSensitive: true });
+            const ansSounded = bars[i].filter(n => !n.rest && n.midi != null);
+            const barOk = tsOk && ((exp.length === 0 && ansSounded.length === 0) || cmp.ratio >= 0.999);
+            const barGot = barOk ? def.scorePerBar : 0;
+            got += barGot;
+            barResults.push({
+                bar: i, user: melodyNotesText(bars[i]), correct: melodyNotesText(exp),
+                ok: barOk, got: barGot, full: def.scorePerBar
+            });
+        }
+        const hitBars = barResults.filter(b => b.ok).length;
+        return {
+            got: Math.round(got * 10) / 10,
+            full: def.score,
+            keyOk: keyOk,
+            tsOk: tsOk,
+            selectedKey: selectedKey,
+            selectedKeyName: selectedKey ? keyNameForSpec(selectedKey) : '',
+            correctKey: parsed.keyName || parsed.keySpec || '',
+            selectedTS: selectedTS,
+            correctTS: parsed.timeSig,
+            barResults: barResults,
+            detail: '调号 ' + (keyOk ? def.scoreKey : 0) + '/' + def.scoreKey
+                + '；拍号 ' + (tsOk ? def.scoreTimeSig : 0) + '/' + def.scoreTimeSig
+                + '；小节命中 ' + hitBars + '/' + def.barCount
+                + '（每小节 ' + def.scorePerBar + ' 分）'
+        };
+    }
+
+    function computeResult() {
+        const a = currentAssignment();
+        if (!a) return null;
+        const items = QUESTION_DEFS.map(def => {
+            const parsed = getParsedQuestion(a.id, def.key);
+            const qid = qidOf(a.id, def.key);
+            let r;
+            if (!parsed) {
+                r = { got: 0, full: def.score, detail: '未配置谱例', items: [], barResults: [] };
+            } else if (def.input === 'pitch') {
+                r = scorePitchQuestion(def, parsed, state.answers[qid] || { items: [] });
+            } else if (def.input === 'rhythm') {
+                r = scoreRhythmQuestion(def, parsed, {
+                    timeSig: selectedTimeSig(qid),
+                    bars: state.rhythmBars[qid] || [],
+                    notes: state.answers[qid] || []
+                });
+            } else {
+                const m = melodyAnswerState(qid);
+                r = scoreMelodyQuestion(def, parsed, {
+                    keySpec: m.keySpec || '',
+                    timeSig: selectedTimeSig(qid),
+                    notes: m.notes || []
+                });
+            }
+            return Object.assign({
+                key: def.key, type: def.type, name: def.name, short: def.short, input: def.input
+            }, r);
+        });
+        const total = items.reduce((s, i) => s + i.got, 0);
+        const full = items.reduce((s, i) => s + i.full, 0);
+        return {
+            assignmentId: a.id,
+            assignmentName: a.name,
+            total: Math.round(total * 100) / 100,
+            full: full,
+            byType: items,
+            details: items,
+            elapsed: Math.floor((Date.now() - (state.startedAt || Date.now())) / 1000),
+            endTime: new Date().toLocaleString('zh-CN')
+        };
+    }
+
+    function invalidConfiguredQuestions(aid) {
+        return QUESTION_DEFS.filter(d => {
+            if (!getQuestionRecord(aid, d.key)) return false;
+            const p = getParsedQuestion(aid, d.key);
+            return !p || !!validateParsed(d.key, p);
+        });
+    }
+
+    function submitHomework() {
+        const a = currentAssignment();
+        if (!a) return;
+        const configured = getConfiguredCount(a.id);
+        if (!configured) {
+            alert('本班该作业尚未上传任何 MusicXML 谱例，无法作答。' + (isTeacher() ? '请先在题目中上传谱例。' : '请联系任课教师上传。'));
+            return;
+        }
+        const invalid = invalidConfiguredQuestions(a.id);
+        if (invalid.length) {
+            alert('以下题目的谱例不符合当前评分标准，' + (isTeacher() ? '请重新上传' : '请联系任课教师重新上传') + '：\n'
+                + invalid.map(d => d.name).join('、'));
+            return;
+        }
+        const unanswered = QUESTION_DEFS.filter(d => !hasAnswer(qidOf(a.id, d.key), d)).length;
+        let msg = '确定提交「' + a.name + '」吗？提交后将自动判分。';
+        if (configured < QUESTION_DEFS.length) msg += '\n注意：有 ' + (QUESTION_DEFS.length - configured) + ' 道题尚未配置谱例，将按 0 分计。';
+        if (unanswered) msg += '\n还有 ' + unanswered + ' 道题未作答。';
+        if (!confirm(msg)) return;
+        stopPlayback();
+        const res = computeResult();
+        state.lastResult = res;
+        saveResultRecord(res);
+        state.view = 'result';
+        renderResult();
+    }
+
+
+    function resultPointClass(got, full) {
+        return got >= full ? 'correct' : (got > 0 ? 'partial' : 'mismatch');
+    }
+
+    function fmtScore(v) {
+        const n = Math.round((Number(v) || 0) * 100) / 100;
+        return String(n);
+    }
+
+    function resultQuestionName(b, forExport) {
+        const def = getDef(b.key);
+        if (!isTeacher() || forExport) return (def && def.studentName) ? def.studentName : b.name;
+        return b.name;
+    }
+
+    function renderPitchResultTable(b, opts) {
+        const o = opts || {};
+        let head = '<tr><th>题号</th>';
+        if (o.showOwn) head += '<th>你的答案</th>';
+        if (o.showCorrect) head += '<th>正确答案</th>';
+        head += '<th>得分</th></tr>';
+        let html = '<table class="compare-table">' + head;
+        (b.items || []).forEach(it => {
+            let row = '<tr><td>' + (it.index + 1) + '</td>';
+            if (o.showOwn) row += '<td class="' + resultPointClass(it.got, it.full) + '">' + esc(midiListText(it.user)) + '</td>';
+            if (o.showCorrect) row += '<td class="correct">' + esc(midiListText(it.correct)) + '</td>';
+            row += '<td>' + fmtScore(it.got) + '/' + fmtScore(it.full) + '</td></tr>';
+            html += row;
+        });
+        html += '</table>';
+        return html;
+    }
+
+    function renderRhythmResultBody(b, opts) {
+        const o = opts || {};
+        let html = '';
+        if (o.showOwn || o.showCorrect) {
+            html += '<p><strong>拍号：</strong>';
+            if (o.showOwn) html += '你的答案 <span class="' + (b.tsOk ? 'correct' : 'mismatch') + '">' + esc(b.selectedTS || '未选择') + '</span>';
+            if (o.showOwn && o.showCorrect) html += ' | ';
+            if (o.showCorrect) html += '正确答案 <span class="correct">' + esc(b.correctTS) + '</span>';
+            html += ' <span class="' + (b.tsOk ? 'correct' : 'mismatch') + '">拍号得分 ' + fmtScore(b.tsOk ? 2 : 0) + '/2</span></p>';
+        } else {
+            html += '<p><strong>拍号得分：</strong>' + fmtScore(b.tsOk ? 2 : 0) + '/2</p>';
+        }
+        let head = '<tr><th>小节</th>';
+        if (o.showOwn) head += '<th>你的答案</th>';
+        if (o.showCorrect) head += '<th>正确答案</th>';
+        head += '<th>得分</th></tr>';
+        html += '<table class="compare-table">' + head;
+        (b.barResults || []).forEach(r => {
+            let row = '<tr><td>' + (r.bar + 1) + '</td>';
+            if (o.showOwn) row += '<td class="' + resultPointClass(r.got, r.full) + '">' + esc(r.user) + '</td>';
+            if (o.showCorrect) row += '<td class="correct">' + esc(r.correct) + '</td>';
+            row += '<td>' + fmtScore(r.got) + '/' + fmtScore(r.full) + '</td></tr>';
+            html += row;
+        });
+        html += '</table>';
+        return html;
+    }
+
+    function renderMelodyResultBody(b, opts) {
+        const o = opts || {};
+        let html = '';
+        if (o.showOwn || o.showCorrect) {
+            html += '<p><strong>调号：</strong>';
+            if (o.showOwn) html += '你的答案 <span class="' + (b.keyOk ? 'correct' : 'mismatch') + '">' + esc(b.selectedKeyName || '未选择') + '</span>';
+            if (o.showOwn && o.showCorrect) html += ' | ';
+            if (o.showCorrect) html += '正确答案 <span class="correct">' + esc(b.correctKey) + '</span>';
+            html += ' <span class="' + (b.keyOk ? 'correct' : 'mismatch') + '">调号得分 ' + fmtScore(b.keyOk ? 2 : 0) + '/2</span></p>';
+            html += '<p><strong>拍号：</strong>';
+            if (o.showOwn) html += '你的答案 <span class="' + (b.tsOk ? 'correct' : 'mismatch') + '">' + esc(b.selectedTS || '未选择') + '</span>';
+            if (o.showOwn && o.showCorrect) html += ' | ';
+            if (o.showCorrect) html += '正确答案 <span class="correct">' + esc(b.correctTS) + '</span>';
+            html += ' <span class="' + (b.tsOk ? 'correct' : 'mismatch') + '">拍号得分 ' + fmtScore(b.tsOk ? 2 : 0) + '/2</span></p>';
+        } else {
+            html += '<p><strong>调号得分：</strong>' + fmtScore(b.keyOk ? 2 : 0) + '/2　'
+                + '<strong>拍号得分：</strong>' + fmtScore(b.tsOk ? 2 : 0) + '/2</p>';
+        }
+        let head = '<tr><th>小节</th>';
+        if (o.showOwn) head += '<th>你的答案</th>';
+        if (o.showCorrect) head += '<th>正确答案</th>';
+        head += '<th>得分</th></tr>';
+        html += '<table class="compare-table">' + head;
+        (b.barResults || []).forEach(r => {
+            let row = '<tr><td>' + (r.bar + 1) + '</td>';
+            if (o.showOwn) row += '<td class="' + resultPointClass(r.got, r.full) + '">' + esc(r.user) + '</td>';
+            if (o.showCorrect) row += '<td class="correct">' + esc(r.correct) + '</td>';
+            row += '<td>' + fmtScore(r.got) + '/' + fmtScore(r.full) + '</td></tr>';
+            html += row;
+        });
+        html += '</table>';
+        return html;
+    }
+
+    function buildResultHTML(r, opts) {
+        const o = opts || {};
+        const ui = getUserInfo();
+        const pct = r.full > 0 ? r.total / r.full : 0;
+        const grade = pct >= 0.9 ? '优秀' : pct >= 0.75 ? '良好' : pct >= 0.6 ? '及格' : '不及格';
+        const weak = r.byType.filter(b => b.full > 0 && b.got / b.full < 0.6);
+
+        let html = '<div class="hw-result">'
+            + '<div class="test-end-header"><h2>🎉 ' + esc(r.assignmentName) + '完成！</h2>'
+            + '<p>' + (o.forExport ? '以下是您的成绩报告（不含答案，导出信息设置与综合考试结束页一致）' : '以下是您的成绩报告（导出信息设置与综合考试结束页一致）') + '</p></div>'
+            + '<div class="compact-user-info">'
+            + '<p><strong>学校：</strong>' + esc(ui.school || '未填写') + '</p>'
+            + '<p><strong>专业班级：</strong>' + esc(ui.majorClass || '未填写') + '</p>'
+            + '<p><strong>姓名：</strong>' + esc(ui.name || '未填写') + '</p>'
+            + '<p><strong>指导教师：</strong>' + esc(ui.teacher || '未填写') + '</p>'
+            + '<p><strong>测试结束时间：</strong>' + esc(r.endTime) + '</p>'
+            + '<p><strong>作业名称：</strong>' + esc(r.assignmentName) + '</p>'
+            + '</div>'
+            + '<div class="exam-result-summary">'
+            + '<div class="exam-result-score">' + fmtScore(r.total) + '<span class="ers-unit"> / ' + fmtScore(r.full) + ' 分</span></div>'
+            + '<div class="exam-result-grade">' + grade + '</div>'
+            + '<div class="exam-result-breakdown">';
+
+        r.byType.forEach(b => {
+            const done = b.got >= b.full - 1e-6;
+            const color = done ? '#81c784' : (b.got > 0 ? '#FFB74D' : '#ef9a9a');
+            html += '<div class="erb-item"><div class="erb-label">' + esc(resultQuestionName(b, o.forExport)) + '</div>'
+                + '<div class="erb-value" style="color:' + color + '">' + fmtScore(b.got) + '/' + fmtScore(b.full) + '</div></div>';
+        });
+        html += '</div></div>';
+
+        r.byType.forEach((b, idx) => {
+            const parsed = getParsedQuestion(r.assignmentId, b.key);
+            const cls = b.got >= b.full - 1e-6 ? 'full' : (b.got > 0 ? 'partial' : 'zero');
+            html += '<div class="exam-comparison-card expanded" id="hw-rc-' + idx + '">'
+                + '<div class="exam-comparison-header" onclick="document.getElementById(\'hw-rc-' + idx + '\').classList.toggle(\'expanded\')">'
+                + '<span class="ec-title">第' + (idx + 1) + '题 ' + esc(resultQuestionName(b, o.forExport)) + '</span>'
+                + '<span class="ec-score ' + cls + '">' + fmtScore(b.got) + '/' + fmtScore(b.full) + '分</span>'
+                + '</div>'
+                + '<div class="exam-comparison-body">'
+                + '<p class="hw-detail-line">' + esc(b.detail || '') + (b.got >= b.full - 1e-6 ? '（全对）' : '') + '</p>';
+            if (parsed) {
+                if (b.input === 'pitch') html += renderPitchResultTable(b, o);
+                else if (b.input === 'rhythm') html += renderRhythmResultBody(b, o);
+                else if (b.input === 'melody') html += renderMelodyResultBody(b, o);
+                if (o.showCorrect) {
+                    html += '<div class="hw-answer-label">标准答案谱面</div>'
+                        + '<div class="hw-result-staff" id="hw-result-staff-' + idx + '"></div>';
+                }
+            } else {
+                html += '<p class="hw-warn">该题未配置谱例</p>';
+            }
+            html += '</div></div>';
+        });
+
+        html += '<div class="exam-analysis-section"><h4>📊 简要分析</h4>'
+            + '<p>总分 ' + fmtScore(r.total) + '/' + fmtScore(r.full) + '，用时 ' + formatTime(r.elapsed) + '。'
+            + (weak.length
+                ? '以下题型需要加强练习：' + weak.map(w => '<span class="weak-tag">' + esc(resultQuestionName(w, o.forExport)) + ' (' + fmtScore(w.got) + '/' + fmtScore(w.full) + ')</span>').join('')
+                : '各题型表现均衡，继续保持！')
+            + '</p></div>';
+
+        if (!o.forExport) {
+            html += '<div class="end-page-buttons">'
+                + '<button class="btn primary" onclick="HomeworkApp.capture()">📷 截图保存成绩</button>'
+                + '<button class="btn" onclick="HomeworkApp.retry()">🔁 再次作答</button>'
+                + '<button class="btn" onclick="HomeworkApp.backToList()">← 返回作业列表</button>'
+                + '</div>';
+        }
+        html += '</div>';
+        return html;
+    }
+
+    function renderResult() {
+        const root = $('homework-app');
+        if (!root) return;
+        stopPlayback();
+        const r = state.lastResult;
+        if (!r) { renderHomeworkHome(); return; }
+        const opts = { showOwn: true, showCorrect: isTeacher(), forExport: false };
+        root.innerHTML = buildResultHTML(r, opts);
+        root.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (opts.showCorrect) {
+            r.byType.forEach((b, idx) => {
+                const parsed = getParsedQuestion(r.assignmentId, b.key);
+                if (parsed) renderStaffInto('hw-result-staff-' + idx, parsed, true, { perSystem: 5, systemH: 120 });
+            });
+        }
+    }
+
+    function captureResult() {
+        if (typeof captureElementAsImage !== 'function') { alert('截屏组件未加载'); return; }
+        const r = state.lastResult;
+        if (!r) return;
+        const name = r.assignmentName || '听辨作业';
+        // 预录导出：单独渲染一份不含学生答案/标准答案的成绩报告，页面本身仍保留完整内容
+        const exportEl = document.createElement('div');
+        exportEl.id = 'hw-export-view';
+        exportEl.className = 'exercise-page';
+        exportEl.style.cssText = 'position:fixed;left:0;top:0;width:480px;z-index:99999;box-sizing:border-box;background:#0a1a2a;color:#e0e0e0;padding:10px;';
+        exportEl.innerHTML = buildResultHTML(r, { showOwn: false, showCorrect: false, forExport: true });
+        document.body.appendChild(exportEl);
+        const cleanup = () => {
+            try { if (exportEl.parentNode) exportEl.parentNode.removeChild(exportEl); } catch (e) { }
+        };
+        requestAnimationFrame(() => {
+            captureElementAsImage(exportEl, name, cleanup, cleanup);
+        });
+    }
+
+    function retryHomework() {
+        const a = currentAssignment();
+        if (!a) { renderHomeworkHome(); return; }
+        state.answers = {};
+        state.pitchCursor = {};
+        state.timeSigAnswers = {};
+        state.rhythmCursor = {};
+        state.rhythmBars = {};
+        state.rhythmSeq = {};
+        state.playCounts = {};
+        state.teacherPreview = false;
+        state.currentIndex = 0;
+        state.startedAt = Date.now();
+        state.view = 'detail';
+        renderDetail();
+    }
+
+    /* ============================================================
+     * 五、任课教师：逐题上传 / 导入 MusicXML
+     * ============================================================ */
+    function toggleTeacherAnswer() {
+        if (!isTeacher()) return;
+        state.teacherPreview = !state.teacherPreview;
+        renderDetail();
+    }
+
+    function importQuestion() {
+        if (!isTeacher()) return;
+        if (!contextKey()) { alert('请先设置「当前编辑班级」'); return; }
+        const a = currentAssignment();
+        const def = currentDef();
+        if (!a || !def) return;
+
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.musicxml,.xml,.mxl,text/xml,application/xml';
+        input.onchange = function () {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            MC.readFile(file).then(function (xml) {
+                const parsed = MC.parse(xml);
+                const err = validateParsed(def.key, parsed);
+                if (err) {
+                    alert('谱例不符合「' + def.name + '」要求：\n' + err + '\n\n请修改谱例后重新导出。');
+                    return;
+                }
+                saveQuestionRecord(a.id, def.key, {
+                    xml: xml,
+                    fileName: file.name,
+                    updatedAt: Date.now()
+                });
+                // 谱例换了，重置该题作答与节奏输入
+                const qid = qidOf(a.id, def.key);
+                resetAnswerFor(qid, def);
+                state.teacherPreview = false;
+                alert('已保存：' + file.name + '\n该题只对当前班级（' + currentClass() + '）生效。');
+                renderDetail();
+            }).catch(function (e) {
+                alert('导入失败：' + (e && e.message ? e.message : e));
+            });
+        };
+        input.click();
+    }
+
+    function clearQuestion() {
+        if (!isTeacher()) return;
+        const a = currentAssignment();
+        const def = currentDef();
+        if (!a || !def) return;
+        if (!getQuestionRecord(a.id, def.key)) { alert('该题尚未上传谱例'); return; }
+        if (!confirm('确定清空「' + a.name + ' · ' + def.name + '」在当前班级（' + currentClass() + '）的谱例吗？')) return;
+        removeQuestionRecord(a.id, def.key);
+        resetAnswerFor(qidOf(a.id, def.key), def);
+        state.teacherPreview = false;
+        renderDetail();
+    }
+
+    function fillDemoQuestions() {
+        if (!isTeacher()) return;
+        if (!contextKey()) { alert('请先设置「当前编辑班级」'); return; }
+        if (!confirm('将为当前班级中「尚未上传」的题目生成示例谱例，方便试听与流程测试；已上传的题目不会被覆盖。是否继续？')) return;
+        let count = 0;
+        try {
+            ASSIGNMENTS.forEach((a, ai) => {
+                QUESTION_DEFS.forEach(def => {
+                    if (getQuestionRecord(a.id, def.key)) return;
+                    const xml = demoXml(ai, def.key);
+                    if (!xml) return;
+                    saveQuestionRecord(a.id, def.key, {
+                        xml: xml,
+                        fileName: '示例-' + def.name + '.musicxml',
+                        updatedAt: Date.now(),
+                        demo: true
+                    });
+                    count++;
+                });
+            });
+        } catch (e) {
+            alert('生成示例谱例失败：' + (e && e.message ? e.message : e));
+            return;
+        }
+        alert(count ? ('已生成 ' + count + ' 道示例谱例。') : '当前班级的所有题目都已配置，无需生成。');
+        renderHomeworkHome();
+    }
+
+
+    function exportBank() {
+        if (!isTeacher()) return;
+        const ctx = contextKey();
+        if (!ctx) { alert('请先设置「当前编辑班级」'); return; }
+        const c = getContextBank(ctx, false);
+        if (!c || !c.questions || !Object.keys(c.questions).length) {
+            alert('当前班级还没有上传任何谱例');
+            return;
+        }
+        const pack = {
+            type: 'listening-homework-bank',
+            version: 1,
+            context: ctx,
+            school: getSchool(),
+            className: currentClass(),
+            exportedAt: new Date().toISOString(),
+            questions: c.questions
+        };
+        downloadText('听辨作业包_' + getSchool() + '_' + currentClass() + '.json',
+            JSON.stringify(pack, null, 2), 'application/json;charset=utf-8');
+    }
+
+    // 导出全部班级：生成可直接放到站点根目录的 homework-bank.json
+    function exportAllBank() {
+        if (!isTeacher()) return;
+        const bank = readBank();
+        const ctxs = bank.contexts || {};
+        const keys = Object.keys(ctxs).filter(k => ctxs[k] && ctxs[k].questions && Object.keys(ctxs[k].questions).length);
+        if (!keys.length) { alert('还没有任何班级上传谱例'); return; }
+        const pack = {
+            type: 'listening-homework-bank',
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            contexts: {}
+        };
+        keys.forEach(k => { pack.contexts[k] = ctxs[k]; });
+        downloadText('homework-bank.json', JSON.stringify(pack, null, 2), 'application/json;charset=utf-8');
+    }
+
+    function importBankFile() {
+        if (!isTeacher()) return;
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json,application/json';
+        input.onchange = function () {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function () {
+                try {
+                    const pack = JSON.parse(String(reader.result || ''));
+                    if (!pack || (!pack.questions && !pack.contexts)) throw new Error('不是有效的作业包');
+                    let valid = 0;
+                    if (pack.contexts && typeof pack.contexts === 'object') {
+                        Object.keys(pack.contexts).forEach(ctx => {
+                            const qs = pack.contexts[ctx] && pack.contexts[ctx].questions;
+                            if (!qs) return;
+                            valid += Object.keys(qs).filter(k => qs[k] && typeof qs[k].xml === 'string').length;
+                        });
+                    } else {
+                        valid = Object.keys(pack.questions).filter(k => pack.questions[k] && typeof pack.questions[k].xml === 'string').length;
+                    }
+                    if (!valid) throw new Error('作业包中没有可用的题目');
+                    const target = pack.contexts
+                        ? '作业包中的全部班级'
+                        : ('作业包中的班级「' + (pack.context || currentClass() || '未设置') + '」');
+                    if (!confirm('将把作业包中的 ' + valid + ' 道谱例合并到' + target + '，同名题目会被覆盖。是否继续？')) return;
+                    const merged = mergeBankPack(pack, { onlyNewer: false });
+                    if (!merged) throw new Error('没有可导入的题目');
+                    alert('导入完成，共 ' + merged + ' 道题。');
+                    renderHomeworkHome();
+                } catch (e) {
+                    alert('导入失败：' + (e && e.message ? e.message : e));
+                }
+            };
+            reader.readAsText(file, 'utf-8');
+        };
+        input.click();
+    }
+
+    /* ============================================================
+     * 六、对外接口与初始化
+     * ============================================================ */
+    Object.assign(HomeworkApp, {
+        renderHome: renderHomeworkHome,
+        open: openAssignment,
+        backToList: backToList,
+        selectQuestion: selectQuestion,
+        prevQuestion: prevQuestion,
+        nextQuestion: nextQuestion,
+        play: playCurrent,
+        stop: stopPlayback,
+        pitchInput: handlePitchInput,
+        selectPitchItem: selectPitchItem,
+        nextPitchItem: nextPitchItem,
+        clearPitchItem: clearPitchItem,
+        setTimeSig: setTimeSig,
+        rhythmInsert: handleRhythmInsert,
+        rhythmUndo: rhythmUndo,
+        rhythmClear: rhythmClear,
+        setMelodyDur: setMelodyDur,
+        setMelodyKey: setMelodyKey,
+        melodyInput: handleMelodyInput,
+        melodyRest: melodyRest,
+        melodyUndo: melodyUndo,
+        melodyClear: melodyClear,
+        submit: submitHomework,
+        retry: retryHomework,
+        capture: captureResult,
+        saveTeacherClass: saveTeacherClass,
+        importQuestion: importQuestion,
+        clearQuestion: clearQuestion,
+        toggleTeacherAnswer: toggleTeacherAnswer,
+        fillDemo: fillDemoQuestions,
+        exportBank: exportBank,
+        exportAll: exportAllBank,
+        importBankFile: importBankFile
+    });
+
+    // showExamTab 在 app.js 中通过该全局函数进入作业列表
+    window.renderHomeworkHome = renderHomeworkHome;
+
+    // 供自动化回归测试使用（不参与界面逻辑）
+    window.HomeworkAppTest = {
+        demoXml: demoXml,
+        validateParsed: validateParsed,
+        rhythmPatterns: allRhythmPatterns,
+        scorePitchQuestion: scorePitchQuestion,
+        scoreRhythmQuestion: scoreRhythmQuestion,
+        scoreMelodyQuestion: scoreMelodyQuestion,
+        expectedPitchItems: expectedPitchItems,
+        getAnswerState: function (aid, key) { return state.answers[qidOf(aid, key)]; },
+        getAnswerNotes: function (aid, key) {
+            const def = getDef(key);
+            const st = state.answers[qidOf(aid, key)];
+            if (!def || !st) return [];
+            if (def.input === 'pitch') {
+                const out = [];
+                (st.items || []).forEach(arr => (arr || []).forEach(m => out.push({ midi: m })));
+                return out;
+            }
+            if (def.input === 'melody') return (st.notes || []).slice();
+            return (st || []).slice();
+        },
+        getRhythmState: function (aid, key) {
+            const qid = qidOf(aid, key);
+            return {
+                bars: JSON.parse(JSON.stringify(state.rhythmBars[qid] || [])),
+                cursor: state.rhythmCursor[qid] || null
+            };
+        },
+        mergeBankPack: mergeBankPack,
+        buildExportHTML: function () {
+            return state.lastResult ? buildResultHTML(state.lastResult, { showOwn: false, showCorrect: false, forExport: true }) : '';
+        },
+        QUESTION_DEFS: QUESTION_DEFS,
+        ASSIGNMENTS: ASSIGNMENTS
+    };
+
+})();

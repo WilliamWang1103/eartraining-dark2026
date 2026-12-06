@@ -14446,8 +14446,30 @@ function initExamPage() {
 function showExamTab(tab) {
     const setupBtn = document.getElementById('setup-btn-exam');
     const lbBtn = document.getElementById('leaderboard-btn-exam');
+    const hwBtn = document.getElementById('homework-btn-exam');
     const setupSec = document.getElementById('exam-setup-section');
     const lbSec = document.getElementById('leaderboard-content-exam');
+    const hwSec = document.getElementById('exam-homework-section');
+    const rsSec = document.getElementById('exam-result-section');
+    const ansSec = document.getElementById('exam-answering-section');
+    const playSec = document.getElementById('exam-playing-section');
+    if (tab === 'homework') {
+        const hwAlreadyVisible = !!(hwSec && hwSec.style.display === 'block');
+        if (setupBtn) setupBtn.classList.remove('active');
+        if (lbBtn) lbBtn.classList.remove('active');
+        if (hwBtn) hwBtn.classList.add('active');
+        if (setupSec) setupSec.style.display = 'none';
+        if (lbSec) lbSec.style.display = 'none';
+        if (rsSec) rsSec.style.display = 'none';
+        if (ansSec) ansSec.style.display = 'none';
+        if (playSec) playSec.style.display = 'none';
+        if (hwSec) hwSec.style.display = 'block';
+        // 已经在作业页时不重复渲染，避免误点标签丢失未提交的作答
+        if (typeof renderHomeworkHome === 'function' && !hwAlreadyVisible) renderHomeworkHome();
+        return;
+    }
+    if (hwBtn) hwBtn.classList.remove('active');
+    if (hwSec) hwSec.style.display = 'none';
     if (tab === 'setup') {
         if (setupBtn) setupBtn.classList.add('active');
         if (lbBtn) lbBtn.classList.remove('active');
@@ -14458,9 +14480,7 @@ function showExamTab(tab) {
         if (lbBtn) lbBtn.classList.add('active');
         if (setupSec) setupSec.style.display = 'none';
         if (lbSec) lbSec.style.display = 'block';
-        const rsSec = document.getElementById('exam-result-section');
         if (rsSec) rsSec.style.display = 'none';
-        const ansSec = document.getElementById('exam-answering-section');
         if (ansSec) ansSec.style.display = 'none';
         renderExamLeaderboard();
     }
@@ -15129,18 +15149,20 @@ function _genInterval(count, difficulty) {
     return out;
 }
 
-// 综合考试和弦出题定义（三和弦原位/转位 + 七和弦省略五音+解决三和弦）
+// 综合考试和弦出题定义（3 音七和弦外壳 / 4 音减减七；最多 3 对解决）
 const EXAM_CHORD_DEFS = {
     '大三': { intervals: [0, 4, 7], seventh: false },
     '小三': { intervals: [0, 3, 7], seventh: false },
     '增三': { intervals: [0, 4, 8], seventh: false },
     '减三': { intervals: [0, 3, 6], seventh: false },
-    // 大小七（属七）：省略五音出题，解决到上四度大三和弦
-    '属七': { intervals: [0, 4, 7, 10], seventh: true, resolve: '大三', resolveStep: 5 },
-    // 小小七（小七）：省略五音出题，解决到上四度小三和弦
-    '小七': { intervals: [0, 3, 7, 10], seventh: true, resolve: '小三', resolveStep: 5 },
-    // 减七（导七）：省略五音出题，解决到上行小二度大三和弦（主和弦）
-    '减七': { intervals: [0, 3, 6, 9], seventh: true, resolve: '大三', resolveStep: 1 }
+    // 大小七（属七）：省五音，3 音，解决到上四度大三/小三和弦
+    '属七': { intervals: [0, 4, 7, 10], seventh: true, shell: 'omitFifth', resolveTypes: ['大三', '小三'], resolveSemitone: 5 },
+    // 小小七：省五音，3 音，独立，不解决
+    '小七': { intervals: [0, 3, 7, 10], seventh: true, shell: 'omitFifth', standalone: true },
+    // 减小七（半减七）：省三音，3 音，只解决到大调 I（大三）
+    '减小七': { intervals: [0, 3, 6, 10], seventh: true, shell: 'omitThird', resolveTypes: ['大三'], resolveSemitone: 1 },
+    // 减减七（减七）：4 音，解决到大三或小三
+    '减七': { intervals: [0, 3, 6, 9], seventh: true, shell: 'full', resolveTypes: ['大三', '小三'], resolveSemitone: 1 }
 };
 
 // 从根音 + 半音数得到音名（映射到宽音域 C3-C6，保证转位/七和弦音程正确）
@@ -15194,28 +15216,32 @@ function _genTriadItem(root, typeName, def) {
     return { root, typeName, notes, kind: 'triad', inversion, resolution };
 }
 
-// 生成七和弦题项（省略五音 + 原/转位 + 后接解决三和弦）
-function _genSeventhItem(root, typeName, def) {
-    // 七和弦省略五音：根音(0)、三音(def.intervals[1])、七音(def.intervals[3])
-    const r = 0, t = def.intervals[1], s = def.intervals[3];
-    const inversion = Math.floor(Math.random() * 3); // 0=原位, 1=一转(三音低), 2=三转(七音低)
-    let invIntervals;
-    if (inversion === 0) invIntervals = [r, t, s];
-    else if (inversion === 1) invIntervals = [t, s, r + 12];
-    else invIntervals = [s, r + 12, t + 12];
+// 生成七和弦题项（3 音外壳或 4 音减减七 + 原/转位 + 可选解决三和弦）
+function _genSeventhItem(root, typeName, def, opts) {
+    const o = opts || {};
+    const intervals = def.intervals;
+    let shell;
+    if (def.shell === 'omitFifth') shell = [0, intervals[1], intervals[3]];
+    else if (def.shell === 'omitThird') shell = [0, intervals[2], intervals[3]];
+    else shell = intervals.slice();
+
+    const inversion = Math.floor(Math.random() * shell.length);
+    const invIntervals = shell.map((it, idx) => idx < inversion ? it + 12 : it);
     const invNotes = invIntervals.map(iv => _noteFromSemitone(root, iv));
     const notes = _sortNotesByMidi(invNotes);
-    // 解决：按音的身份（根音保持/减七上行小二度、三音上行、七音下行小二度）
-    const isDim = typeName === '减七';
-    const identityMap = inversion === 0 ? ['root', 'third', 'seventh'] : inversion === 1 ? ['third', 'seventh', 'root'] : ['seventh', 'root', 'third'];
-    const resNotes = invNotes.map((n, idx) => {
-        const id = identityMap[idx];
-        if (id === 'root') return isDim ? _resolveToNatural(n, 1) : n; // 减七根音上行到自然音，其余保持
-        if (id === 'third') return _resolveToNatural(n, 1);   // 三音上行到自然音
-        return _resolveToNatural(n, -1);                      // 七音下行到自然音
-    });
-    const resolveNotes = _sortNotesByMidi(resNotes);
-    return { root, typeName, notes, kind: 'seventh', inversion, resolution: { root: resNotes[0], typeName: def.resolve, notes: resolveNotes } };
+
+    let resolution = null;
+    if (!def.standalone && !o.standalone) {
+        const targetRoot = _noteFromSemitone(root, def.resolveSemitone || 1);
+        const types = def.resolveTypes || ['大三'];
+        const rType = types[Math.floor(Math.random() * types.length)];
+        const rDef = EXAM_CHORD_DEFS[rType];
+        const rInv = Math.floor(Math.random() * 3);
+        const rIntervals = rDef.intervals.map((it, idx) => idx < rInv ? it + 12 : it);
+        const rNotes = _sortNotesByMidi(rIntervals.map(iv => _noteFromSemitone(targetRoot, iv)));
+        resolution = { root: targetRoot, typeName: rType, notes: rNotes };
+    }
+    return { root, typeName, notes, kind: 'seventh', inversion, resolution };
 }
 
 function _genChord(count, difficulty) {
@@ -15225,23 +15251,27 @@ function _genChord(count, difficulty) {
     const allRoots = rawPool.filter(n => HUMAN_VOICE_NOTES.includes(n));
     const finalRoots = allRoots.length ? allRoots : HUMAN_VOICE_NOTES;
     const f5midi = noteNameToMidi('F5');
-    // 需要解决的和弦（七和弦/减三）；难度 >= 2 时含七和弦
-    const resolvingNames = difficulty >= 2 ? ['属七', '小七', '减七', '减三'] : ['减三'];
-    const seventhNames = ['属七', '小七', '减七'];
-    // 不需要解决的三和弦
-    const plainNames = ['大三', '小三', '增三'];
+    const c6midi = noteNameToMidi('C6');
+    // 需要解决的和弦：大小七/减小七/减减七（小小七独立，不解决）
+    const resolvingNames = ['属七', '减小七', '减七'];
+    // 独立和弦：三和弦 + 小小七外壳
+    const plainNames = ['大三', '小三', '增三', '减三', '小七'];
     const rootPoolFor = (name) => {
         const def = EXAM_CHORD_DEFS[name];
         if (!def.seventh) {
             return finalRoots.filter(r => noteNameToMidi(r) + 16 <= f5midi);
         }
-        const seventhSpan = Math.max(...def.intervals.filter((it, idx) => idx !== 2));
-        const resolveSpan = def.resolveStep + 7;
-        return finalRoots.filter(r => noteNameToMidi(r) + Math.max(seventhSpan, resolveSpan) <= f5midi);
+        let shellMax;
+        if (def.shell === 'omitThird') shellMax = Math.max(0, def.intervals[2], def.intervals[3]);
+        else if (def.shell === 'omitFifth') shellMax = Math.max(0, def.intervals[1], def.intervals[3]);
+        else shellMax = Math.max(...def.intervals);
+        const resolveSpan = (def.resolveSemitone || 0) + 7 + 12;
+        const span = Math.max(shellMax + 12, resolveSpan);
+        return finalRoots.filter(r => noteNameToMidi(r) + span <= c6midi);
     };
-    // 决定"需要解决的和弦"数量 k（每个占 2 小节：和弦 + 搭配的解决三和弦）
-    const maxK = Math.floor(count / 2);
-    const minK = Math.min(2, maxK);
+    // 最多 3 对“七和弦 + 解决三和弦”，其余为独立和弦
+    const maxK = Math.min(3, Math.floor(count / 2));
+    const minK = Math.min(1, maxK);
     const k = minK + Math.floor(Math.random() * (maxK - minK + 1));
     const seq = [];
     for (let j = 0; j < k; j++) seq.push('resolving');
@@ -15251,7 +15281,9 @@ function _genChord(count, difficulty) {
         [seq[j], seq[r]] = [seq[r], seq[j]];
     }
     // 生成和弦（每个占 1 小节，总 count 个小节）
-    let seventhCount = 0; // 七和弦数量上限 3
+    let pairPool = resolvingNames.slice();
+    let plainPool = plainNames.slice();
+    let plainFirstDone = false;
     let prevType = null;  // 避免连续同性质
     let prevLow = null;   // 相邻低音 ≤ 5 度（半音 ≤ 7）
     const pickRoot = (name, pool) => {
@@ -15279,35 +15311,37 @@ function _genChord(count, difficulty) {
     };
     seq.forEach(item => {
         if (item === 'resolving') {
-            // 七和弦不超过 2 个，且出现概率更低（优先减三）
-            let pool;
-            if (seventhCount < 2 && Math.random() < 0.4) pool = seventhNames;
-            else pool = ['减三'];
-            let name = pool[Math.floor(Math.random() * pool.length)];
-            let guard = 0;
-            while (name === prevType && pool.length > 1 && guard++ < 10) name = pool[Math.floor(Math.random() * pool.length)];
-            if (seventhNames.includes(name)) seventhCount++;
+            if (!pairPool.length) pairPool = resolvingNames.slice();
+            let pi = Math.floor(Math.random() * pairPool.length);
+            let name = pairPool.splice(pi, 1)[0];
             const def = EXAM_CHORD_DEFS[name];
             const mk = () => {
                 const root = pickRoot(name, rootPoolFor(name));
-                return def.seventh ? _genSeventhItem(root, name, def) : _genTriadItem(root, name, def);
+                return _genSeventhItem(root, name, def);
             };
             const item1 = genWithLowRange(mk);
-            pushChord({ root: item1.root, typeName: item1.typeName, notes: item1.notes, kind: def.seventh ? 'seventh' : 'dimTriad', inversion: item1.inversion });
+            pushChord({ root: item1.root, typeName: item1.typeName, notes: item1.notes, kind: 'seventh', inversion: item1.inversion });
             if (item1.resolution) {
                 pushChord({ root: item1.resolution.root, typeName: item1.resolution.typeName, notes: item1.resolution.notes, kind: 'resolution' });
             }
         } else {
-            let name = plainNames[Math.floor(Math.random() * plainNames.length)];
-            let guard = 0;
-            while (name === prevType && plainNames.length > 1 && guard++ < 10) name = plainNames[Math.floor(Math.random() * plainNames.length)];
+            let name;
+            if (!plainFirstDone) {
+                name = '小七';
+                plainPool = plainPool.filter(x => x !== '小七');
+                plainFirstDone = true;
+            } else {
+                if (!plainPool.length) plainPool = plainNames.slice();
+                let pi = Math.floor(Math.random() * plainPool.length);
+                name = plainPool.splice(pi, 1)[0];
+            }
             const def = EXAM_CHORD_DEFS[name];
             const mk = () => {
                 const root = pickRoot(name, rootPoolFor(name));
-                return _genTriadItem(root, name, def);
+                return def.standalone ? _genSeventhItem(root, name, def, { standalone: true }) : _genTriadItem(root, name, def);
             };
             const t = genWithLowRange(mk);
-            pushChord({ root: t.root, typeName: t.typeName, notes: t.notes, kind: 'triad', inversion: t.inversion });
+            pushChord({ root: t.root, typeName: t.typeName, notes: t.notes, kind: def.standalone ? 'seventh' : 'triad', inversion: t.inversion });
         }
     });
     return out;
@@ -17156,9 +17190,11 @@ function handleExamPianoInput(note) {
     } else if (q.type === 'chord-pitch' || q.type === 'chord-quality') {
         if (!Array.isArray(ans[m])) ans[m] = [];
         const arr = ans[m];
+        const expectedNotes = q.data && q.data[m] && q.data[m].notes ? q.data[m].notes : null;
+        const maxNotes = expectedNotes ? Math.min(4, Math.max(3, expectedNotes.length)) : 4;
         const idx = arr.indexOf(note);
         if (idx !== -1) { arr.splice(idx, 1); }
-        else { arr.push(note); if (arr.length > 4) arr.shift(); }
+        else { arr.push(note); if (arr.length > maxNotes) arr.shift(); }
     }
     // 只高亮不出声（避免漏题）
     renderExamStaffSVG(qIdx);
@@ -17311,17 +17347,24 @@ function submitExamAnswers() {
                 for (let i = 0; i < q.count; i++) {
                     const userNotes = (userAns[i] || []).filter(n => n);
                     const correctNotes = q.data[i].notes;
-                    let ok = false;
-                    let userStr = '未填';
-                    if (userNotes.length === correctNotes.length && userNotes.length > 0) {
-                        ok = userNotes.every(un => correctNotes.some(cn => areEnharmonic(un, cn))) &&
-                            correctNotes.every(cn => userNotes.some(un => areEnharmonic(un, cn)));
-                        userStr = userNotes.join(' + ');
-                    } else if (userNotes.length > 0) {
-                        userStr = userNotes.join(' + ');
-                    }
-                    results.push({ user: userStr, correct: correctNotes.join(' + '), ok });
-                    if (ok) score += scorePerItem;
+                    const expMidi = correctNotes.map(noteNameToMidi);
+                    const pool = userNotes.map(noteNameToMidi);
+                    let hit = 0;
+                    expMidi.forEach(m => {
+                        const idx = pool.indexOf(m);
+                        if (idx >= 0) { hit++; pool.splice(idx, 1); }
+                    });
+                    const itemFull = scorePerItem;
+                    const per = correctNotes.length ? itemFull / correctNotes.length : itemFull;
+                    const got = Math.round(hit * per * 100) / 100;
+                    score += got;
+                    results.push({
+                        user: userNotes.length ? userNotes.join(' + ') : '未填',
+                        correct: correctNotes.join(' + '),
+                        ok: got >= itemFull - 1e-6,
+                        got: got,
+                        full: itemFull
+                    });
                 }
                 result = { name, score, total: totalPossible, results, type: 'chord' };
                 break;
@@ -17333,18 +17376,24 @@ function submitExamAnswers() {
                     const userNotes = (userAns[i] || []).filter(n => n);
                     const correct = q.data[i];
                     const correctNotes = correct.notes;
-                    // Compare note sets with enharmonic equivalence (pitch) OR compare type name
-                    let pitchOk = false;
-                    if (userNotes.length === correctNotes.length && userNotes.length > 0) {
-                        pitchOk = userNotes.every(un => correctNotes.some(cn => areEnharmonic(un, cn))) &&
-                            correctNotes.every(cn => userNotes.some(un => areEnharmonic(un, cn)));
-                    }
-                    // Compute user's chord quality from their notes (best effort root detection)
-                    let userStr = '未填';
-                    if (userNotes.length > 0) userStr = userNotes.join(' + ');
-                    const ok = pitchOk;
-                    results.push({ user: userStr, correct: `${correctNotes.join(' + ')}（${correct.typeName}）`, ok });
-                    if (ok) score += scorePerItem;
+                    const expMidi = correctNotes.map(noteNameToMidi);
+                    const pool = userNotes.map(noteNameToMidi);
+                    let hit = 0;
+                    expMidi.forEach(m => {
+                        const idx = pool.indexOf(m);
+                        if (idx >= 0) { hit++; pool.splice(idx, 1); }
+                    });
+                    const itemFull = scorePerItem;
+                    const per = correctNotes.length ? itemFull / correctNotes.length : itemFull;
+                    const got = Math.round(hit * per * 100) / 100;
+                    score += got;
+                    results.push({
+                        user: userNotes.length ? userNotes.join(' + ') : '未填',
+                        correct: correctNotes.join(' + ') + '（' + correct.typeName + '）',
+                        ok: got >= itemFull - 1e-6,
+                        got: got,
+                        full: itemFull
+                    });
                 }
                 result = { name, score, total: totalPossible, results, type: 'chord' };
                 break;
@@ -17509,6 +17558,10 @@ function showExamResults(breakdown, totalScore) {
     const grade = pct >= 0.9 ? '优秀' : pct >= 0.75 ? '良好' : pct >= 0.6 ? '及格' : '不及格';
     const ui = chordAppState.userInfo || {};
     const endTime = new Date().toLocaleString('zh-CN');
+    const fmtScore = v => String(Math.round((Number(v) || 0) * 100) / 100);
+    const resultCell = r => (r.got !== undefined)
+        ? (r.ok ? '✓' : (r.got > 0 ? fmtScore(r.got) + '/' + fmtScore(r.full) : '✗'))
+        : (r.ok ? '✓' : '✗');
     let html = `
     <div class="test-end-header">
         <h2>🎉 综合考试完成！</h2>
@@ -17522,35 +17575,38 @@ function showExamResults(breakdown, totalScore) {
         <p><strong>测试结束时间：</strong>${endTime}</p>
     </div>
     <div class="exam-result-summary">
-        <div class="exam-result-score">${totalScore}<span class="ers-unit"> / ${totalPossible} 分</span></div>
+        <div class="exam-result-score">${fmtScore(totalScore)}<span class="ers-unit"> / ${fmtScore(totalPossible)} 分</span></div>
         <div class="exam-result-grade">${grade}</div>
         <div class="exam-result-breakdown">`;
     breakdown.forEach(b => {
-        const cls = b.score === b.total ? 'full' : b.score > 0 ? 'partial' : 'zero';
-        html += `<div class="erb-item"><div class="erb-label">${b.name}</div><div class="erb-value" style="color:${b.score === b.total ? '#81c784' : b.score > 0 ? '#FFB74D' : '#ef9a9a'}">${b.score}/${b.total}</div></div>`;
+        const full = Math.abs(b.score - b.total) < 1e-6;
+        const cls = full ? 'full' : b.score > 0 ? 'partial' : 'zero';
+        html += `<div class="erb-item"><div class="erb-label">${b.name}</div><div class="erb-value" style="color:${full ? '#81c784' : b.score > 0 ? '#FFB74D' : '#ef9a9a'}">${fmtScore(b.score)}/${fmtScore(b.total)}</div></div>`;
     });
     html += `</div></div>`;
 
     // Per-question comparison
     breakdown.forEach((b, idx) => {
-        const cls = b.score === b.total ? 'full' : b.score > 0 ? 'partial' : 'zero';
+        const fullCard = Math.abs(b.score - b.total) < 1e-6;
+        const cls = fullCard ? 'full' : b.score > 0 ? 'partial' : 'zero';
         html += `<div class="exam-comparison-card" id="ec-${idx}">
             <div class="exam-comparison-header" onclick="document.getElementById('ec-${idx}').classList.toggle('expanded')">
                 <span class="ec-title">第${idx + 1}题 ${b.name}</span>
-                <span class="ec-score ${cls}">${b.score}/${b.total}分</span>
+                <span class="ec-score ${cls}">${fmtScore(b.score)}/${fmtScore(b.total)}分</span>
             </div><div class="exam-comparison-body">`;
 
         if (b.type === 'single' || b.type === 'interval' || b.type === 'chord') {
             html += `<table class="compare-table"><tr><th>题号</th><th>你的答案</th><th>正确答案</th><th>结果</th></tr>`;
             b.results.forEach((r, i) => {
-                html += `<tr><td>${i + 1}</td><td class="${r.ok ? 'correct' : 'mismatch'}">${r.user || '未填'}</td><td class="correct">${r.correct}</td><td>${r.ok ? '✓' : '✗'}</td></tr>`;
+                const rowCls = r.ok ? 'correct' : (r.got > 0 ? 'partial' : 'mismatch');
+                html += `<tr><td>${i + 1}</td><td class="${rowCls}">${r.user || '未填'}</td><td class="correct">${r.correct}</td><td>${resultCell(r)}</td></tr>`;
             });
             html += `</table>`;
         } else if (b.type === 'rhythm') {
             html += `<p style="margin-bottom:6px"><strong>拍号：</strong>你的答案 <span class="${b.tsOk ? 'correct' : 'mismatch'}">${b.userTS}</span> | 正确答案 <span class="correct">${b.correctTS}</span> ${b.tsOk ? '✓' : '✗'}</p>`;
             html += `<table class="compare-table"><tr><th>小节</th><th>你的答案</th><th>正确答案</th><th>结果</th></tr>`;
             b.barResults.forEach((r, i) => {
-                html += `<tr><td>${i + 1}</td><td class="${r.ok ? 'correct' : 'mismatch'}">${r.user}</td><td class="correct">${r.correct}</td><td>${r.ok ? '✓' : '✗'}</td></tr>`;
+                html += `<tr><td>${i + 1}</td><td class="${r.ok ? 'correct' : 'mismatch'}">${r.user}</td><td class="correct">${r.correct}</td><td>${resultCell(r)}</td></tr>`;
             });
             html += `</table>`;
         } else if (b.type === 'melody') {
@@ -17558,7 +17614,7 @@ function showExamResults(breakdown, totalScore) {
             html += `<p style="margin-bottom:6px"><strong>拍号：</strong>你的答案 <span class="${b.tsOk ? 'correct' : 'mismatch'}">${b.userTS}</span> | 正确答案 <span class="correct">${b.correctTS}</span> ${b.tsOk ? '✓' : '✗'}</p>`;
             html += `<table class="compare-table"><tr><th>小节</th><th>你的答案</th><th>正确答案</th><th>结果</th></tr>`;
             b.barResults.forEach((r, i) => {
-                html += `<tr><td>${i + 1}</td><td class="${r.ok ? 'correct' : 'mismatch'}">${r.user}</td><td class="correct">${r.correct}</td><td>${r.ok ? '✓' : '✗'}</td></tr>`;
+                html += `<tr><td>${i + 1}</td><td class="${r.ok ? 'correct' : 'mismatch'}">${r.user}</td><td class="correct">${r.correct}</td><td>${resultCell(r)}</td></tr>`;
             });
             html += `</table>`;
         }

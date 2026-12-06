@@ -12,6 +12,8 @@
     <!-- OSMD - OpenSheetMusicDisplay (本地，用于正确答案五线谱渲染) -->
     <script src="lib/osmd.js"></script>
     <script src="lib/vexflow-min.js"></script>
+    <!-- MusicXML 听辨作业核心（解析/渲染/播放/判分），与《MusicXML使用原则》配套 -->
+    <script src="lib/musicxml-core.js"></script>
     <script src="lib/html2canvas.min.js"></script>
     <script src="lib/html-to-image.min.js"></script>
     <script>
@@ -29,7 +31,7 @@
         })();
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-    <link rel="stylesheet" href="styles.css?v=20260815a">
+    <link rel="stylesheet" href="styles.css?v=20261206c">
 
 </head>
 
@@ -1607,6 +1609,7 @@
                     <div class="mode-tabs">
                         <button id="setup-btn-exam" class="tab-btn active">考试设置</button>
                         <button id="leaderboard-btn-exam" class="tab-btn exam">风云榜单</button>
+                        <button id="homework-btn-exam" class="tab-btn exam" onclick="showExamTab('homework')">作业</button>
                     </div>
 
                     <!-- ===== 考试设置区域 ===== -->
@@ -1669,6 +1672,11 @@
                     <!-- ===== 考试结果区域 ===== -->
                     <div id="exam-result-section" style="display:none;">
                         <div id="exam-result-content"></div>
+                    </div>
+
+                    <!-- ===== 听辨作业区域（MusicXML 题库，按年级班级隔离） ===== -->
+                    <div id="exam-homework-section" style="display:none;">
+                        <div id="homework-app"></div>
                     </div>
 
                     <!-- ===== 风云榜单区域 ===== -->
@@ -1870,7 +1878,9 @@
         </div>
 
         <!-- 所有 JavaScript 逻辑已移至 app.js -->
-        <script src="app.js?v=20260815a"></script>
+        <script src="app.js?v=20261206c"></script>
+        <!-- 综合考试 · 作业模块（依赖 app.js 的公共组件与 MusicXmlCore） -->
+        <script src="homework.js?v=20261206c"></script>
     </div>
 
     <script>

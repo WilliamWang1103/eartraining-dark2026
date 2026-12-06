@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>homework-demo-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../homework.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            try {
+                ok(!!window.MusicXmlCore, 'MusicXmlCore loaded');
+                ok(!!window.HomeworkAppTest, 'HomeworkAppTest loaded');
+                const defs = HomeworkAppTest.QUESTION_DEFS;
+                const totalScore = defs.reduce((s, d) => s + d.score, 0);
+                ok(totalScore === 100, '题型总分=100 (got ' + totalScore + ')');
+                ok(defs.length === 6, '题型数量=6 (got ' + defs.length + ')');
+
+                HomeworkAppTest.ASSIGNMENTS.forEach((a, ai) => {
+                    defs.forEach(d => {
+                        const xml = HomeworkAppTest.demoXml(ai, d.key);
+                        ok(!!xml && xml.indexOf('<score-partwise') >= 0, a.id + '/' + d.key + ' has xml');
+                        if (!xml) return;
+                        let parsed;
+                        try {
+                            parsed = MusicXmlCore.parse(xml);
+                        } catch (e) {
+                            ok(false, a.id + '/' + d.key + ' parse error: ' + e.message);
+                            return;
+                        }
+                        ok(parsed.notes.filter(n => !n.rest && n.midi != null).length > 0,
+                            a.id + '/' + d.key + ' has notes');
+                        const verr = HomeworkAppTest.validateParsed(d.key, parsed);
+                        ok(verr === '', a.id + '/' + d.key + ' validate' + (verr ? ' -> ' + verr : ''));
+
+                        const sounded = parsed.notes.filter(n => !n.rest && n.midi != null);
+
+                        if (d.input === 'pitch') {
+                            const items = [];
+                            for (let i = 0; i < d.itemCount; i++) {
+                                const m = parsed.measures[i];
+                                items.push(((m && m.notes) || []).filter(n => !n.rest && n.midi != null)
+                                    .map(n => n.midi).sort((x, y) => x - y));
+                            }
+                            const full = HomeworkAppTest.scorePitchQuestion(d, parsed, { items: items });
+                            ok(full.got === d.score, a.id + '/' + d.key + ' full answer scores ' + d.score + ' (got ' + full.got + ')');
+                            ok(full.items.length === d.itemCount, a.id + '/' + d.key + ' itemCount=' + d.itemCount);
+                            const empty = HomeworkAppTest.scorePitchQuestion(d, parsed, { items: [] });
+                            ok(empty.got === 0, a.id + '/' + d.key + ' empty answer scores 0 (got ' + empty.got + ')');
+                            const partial = { items: Array.from({ length: d.itemCount }, () => []) };
+                            partial.items[0] = items[0].slice(0, 1);
+                            const pr = HomeworkAppTest.scorePitchQuestion(d, parsed, partial);
+                            const itemFull = d.key === 'chord' ? d.itemFull : (d.notesPerItem * d.scorePerNote);
+                            const perNote = items[0].length ? itemFull / items[0].length : itemFull;
+                            ok(Math.abs(pr.got - perNote) < 1e-6, a.id + '/' + d.key + ' 每音 ' + perNote + ' 分 (got ' + pr.got + ')');
+                        } else if (d.input === 'rhythm') {
+                            const full = HomeworkAppTest.scoreRhythmQuestion(d, parsed, {
+                                timeSig: parsed.timeSig, notes: sounded
+                            });
+                            ok(full.got === d.score, a.id + '/' + d.key + ' full answer scores ' + d.score + ' (got ' + full.got + ')');
+                            const noTs = HomeworkAppTest.scoreRhythmQuestion(d, parsed, {
+                                timeSig: '', notes: sounded
+                            });
+                            ok(noTs.got === 0, a.id + '/' + d.key + ' 未选拍号不得分 (got ' + noTs.got + ')');
+                            const empty = HomeworkAppTest.scoreRhythmQuestion(d, parsed, {
+                                timeSig: parsed.timeSig, notes: []
+                            });
+                            ok(empty.got === d.scoreTimeSig, a.id + '/' + d.key + ' 只选对拍号得 ' + d.scoreTimeSig + ' 分 (got ' + empty.got + ')');
+                            ok(parsed.timeSig === d.timeSig, a.id + '/' + d.key + ' timeSig=' + d.timeSig + ' (got ' + parsed.timeSig + ')');
+                        } else {
+                            const full = HomeworkAppTest.scoreMelodyQuestion(d, parsed, {
+                                keySpec: parsed.keySpec, timeSig: parsed.timeSig, notes: sounded
+                            });
+                            ok(full.got === d.score, a.id + '/' + d.key + ' full answer scores ' + d.score + ' (got ' + full.got + ')');
+                            const wrongKey = HomeworkAppTest.scoreMelodyQuestion(d, parsed, {
+                                keySpec: '__none__', timeSig: parsed.timeSig, notes: sounded
+                            });
+                            ok(wrongKey.got === d.score - d.scoreKey, a.id + '/' + d.key + ' 调号错扣 ' + d.scoreKey + ' 分 (got ' + wrongKey.got + ')');
+                            const empty = HomeworkAppTest.scoreMelodyQuestion(d, parsed, {
+                                keySpec: '', timeSig: '', notes: []
+                            });
+                            ok(empty.got === 0, a.id + '/' + d.key + ' empty answer scores 0 (got ' + empty.got + ')');
+                        }
+                    });
+                });
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>
