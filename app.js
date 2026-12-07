@@ -546,6 +546,8 @@ function ensureAudioReady() {
 const pianoSamples = {};             // 升号音名 -> AudioBuffer
 let pianoSamplesLoading = false;
 let pianoSamplesReady = false;
+let pianoSamplesLoadPromise = null;
+let pianoSamplesResolve = null;
 const SAMPLE_BASE_PATH = 'samples/piano/';
 const activeSampleSources = new Map(); // 持续按压中的采样 -> { source, gain }
 
@@ -561,19 +563,22 @@ function sampleFileNameFor(note) {
 }
 
 function loadPianoSamples() {
-    if (pianoSamplesLoading || pianoSamplesReady) return;
+    if (pianoSamplesReady) return Promise.resolve(true);
+    if (pianoSamplesLoading) return pianoSamplesLoadPromise || Promise.resolve(false);
+
     pianoSamplesLoading = true;
+    pianoSamplesLoadPromise = new Promise(resolve => { pianoSamplesResolve = resolve; });
 
     const ctx = window.audioContext;
     if (!ctx || typeof fetch !== 'function') {
-        pianoSamplesLoading = false;
-        return;
+        finishSampleLoad([]);
+        return pianoSamplesLoadPromise;
     }
 
     const notes = Array.isArray(allNotes) ? allNotes.map(n => n.note) : [];
     if (notes.length === 0) {
-        pianoSamplesLoading = false;
-        return;
+        finishSampleLoad([]);
+        return pianoSamplesLoadPromise;
     }
 
     let pending = notes.length;
@@ -595,12 +600,25 @@ function loadPianoSamples() {
                 if (--pending === 0) finishSampleLoad(notes);
             });
     });
+    return pianoSamplesLoadPromise;
 }
 
 function finishSampleLoad(notes) {
     pianoSamplesLoading = false;
     pianoSamplesReady = Object.keys(pianoSamples).length > 0;
+    if (pianoSamplesResolve) {
+        pianoSamplesResolve(pianoSamplesReady);
+        pianoSamplesResolve = null;
+    }
     console.log(`🎹 钢琴采样就绪：${Object.keys(pianoSamples).length}/${notes.length}（缺失部分自动用合成音色）`);
+}
+
+// 等待采样加载（用于综合考试等需要“一开口就是采样钢琴”的场景）
+function waitForPianoSamples(timeoutMs) {
+    if (pianoSamplesReady) return Promise.resolve(true);
+    const p = loadPianoSamples();
+    const timeout = new Promise(resolve => setTimeout(() => resolve(false), timeoutMs || 2500));
+    return Promise.race([p || Promise.resolve(false), timeout]);
 }
 
 function playSampleNote(note, duration, volume) {
@@ -15882,6 +15900,8 @@ async function startExam() {
     if (examState.isPlaying) return;
     examState.isPlaying = true;
     await ensureAudioReady();
+    // 综合考试优先等采样钢琴加载完成（超时则用合成兜底，避免卡住考试）
+    try { await waitForPianoSamples(2500); } catch (e) { }
     try { await Tone.start(); } catch (e) { console.warn('Tone.start failed:', e); }
     examState.questions = generateExamQuestions();
     examState.phase = 'playing';
@@ -17427,6 +17447,10 @@ function submitExamAnswers() {
     if (playingSec) playingSec.style.display = 'none';
     const qs = examState.questions;
     const ans = examState.answers;
+    if (!Array.isArray(qs) || !Array.isArray(ans) || qs.length !== ans.length) {
+        alert('答卷数据不完整，请重新开始考试后再提交。');
+        return;
+    }
     const breakdown = [];
     let totalScore = 0;
 
@@ -17444,9 +17468,9 @@ function submitExamAnswers() {
                 let score = 0;
                 for (let i = 0; i < q.count; i++) {
                     const user = userAns[i] || '';
-                    const correct = q.data[i];
-                    const ok = user && areEnharmonic(user, correct);
-                    results.push({ user: user || '未填', correct, ok });
+                    const correct = q.data[i] || '';
+                    const ok = !!(user && correct && areEnharmonic(user, correct));
+                    results.push({ user: user || '未填', correct: correct || '—', ok });
                     if (ok) score += scorePerItem;
                 }
                 result = { name, score, total: totalPossible, results, type: 'single' };
@@ -17458,9 +17482,10 @@ function submitExamAnswers() {
                 for (let i = 0; i < q.count; i++) {
                     const ua = (userAns[i] || [])[0] || '';
                     const ub = (userAns[i] || [])[1] || '';
-                    const ca = q.data[i].note1, cb = q.data[i].note2;
-                    const ok = ua && ub && ((areEnharmonic(ua, ca) && areEnharmonic(ub, cb)) || (areEnharmonic(ua, cb) && areEnharmonic(ub, ca)));
-                    results.push({ user: ua && ub ? `${ua} + ${ub}` : '未填', correct: `${ca} + ${cb}`, ok });
+                    const item = q.data[i] || {};
+                    const ca = item.note1, cb = item.note2;
+                    const ok = !!(ua && ub && ca && cb && ((areEnharmonic(ua, ca) && areEnharmonic(ub, cb)) || (areEnharmonic(ua, cb) && areEnharmonic(ub, ca))));
+                    results.push({ user: ua && ub ? `${ua} + ${ub}` : '未填', correct: ca && cb ? `${ca} + ${cb}` : '—', ok });
                     if (ok) score += scorePerItem;
                 }
                 result = { name, score, total: totalPossible, results, type: 'interval' };
@@ -17473,22 +17498,22 @@ function submitExamAnswers() {
                     // Grade quality: compare quality name
                     const ua = (userAns[i] || [])[0] || '';
                     const ub = (userAns[i] || [])[1] || '';
-                    const correct = q.data[i];
+                    const correct = q.data[i] || {};
                     // Compute user's quality from their two notes
                     let userQuality = '';
                     if (ua && ub) {
                         const st = Math.abs(getIntervalSemitones(ua, ub));
                         userQuality = getIntervalName(st);
                     }
-                    const correctQuality = correct.quality;
+                    const correctQuality = correct.quality || '';
                     // Also accept correct pitch order as alternative check
                     const ca = correct.note1, cb = correct.note2;
-                    const pitchOk = ua && ub && ((areEnharmonic(ua, ca) && areEnharmonic(ub, cb)) || (areEnharmonic(ua, cb) && areEnharmonic(ub, ca)));
-                    const qualityOk = userQuality === correctQuality;
+                    const pitchOk = !!(ua && ub && ca && cb && ((areEnharmonic(ua, ca) && areEnharmonic(ub, cb)) || (areEnharmonic(ua, cb) && areEnharmonic(ub, ca))));
+                    const qualityOk = !!(userQuality && correctQuality && userQuality === correctQuality);
                     const ok = pitchOk || qualityOk;
                     results.push({
                         user: ua && ub ? `${ua} + ${ub}（${userQuality || '未识别'}）` : '未填',
-                        correct: `${ca} + ${cb}（${correctQuality}）`,
+                        correct: ca && cb ? `${ca} + ${cb}（${correctQuality || '—'}）` : '—',
                         ok
                     });
                     if (ok) score += scorePerItem;
@@ -17501,7 +17526,7 @@ function submitExamAnswers() {
                 let score = 0;
                 for (let i = 0; i < q.count; i++) {
                     const userNotes = (userAns[i] || []).filter(n => n);
-                    const correctNotes = q.data[i].notes;
+                    const correctNotes = (q.data[i] && q.data[i].notes) || [];
                     const expMidi = correctNotes.map(noteNameToMidi);
                     const pool = userNotes.map(noteNameToMidi);
                     let hit = 0;
@@ -17515,8 +17540,8 @@ function submitExamAnswers() {
                     score += got;
                     results.push({
                         user: userNotes.length ? userNotes.join(' + ') : '未填',
-                        correct: correctNotes.join(' + '),
-                        ok: got >= itemFull - 1e-6,
+                        correct: correctNotes.length ? correctNotes.join(' + ') : '—',
+                        ok: correctNotes.length > 0 && got >= itemFull - 1e-6,
                         got: got,
                         full: itemFull
                     });
@@ -17529,8 +17554,8 @@ function submitExamAnswers() {
                 let score = 0;
                 for (let i = 0; i < q.count; i++) {
                     const userNotes = (userAns[i] || []).filter(n => n);
-                    const correct = q.data[i];
-                    const correctNotes = correct.notes;
+                    const correct = q.data[i] || {};
+                    const correctNotes = correct.notes || [];
                     const expMidi = correctNotes.map(noteNameToMidi);
                     const pool = userNotes.map(noteNameToMidi);
                     let hit = 0;
@@ -17544,8 +17569,8 @@ function submitExamAnswers() {
                     score += got;
                     results.push({
                         user: userNotes.length ? userNotes.join(' + ') : '未填',
-                        correct: correctNotes.join(' + ') + '（' + correct.typeName + '）',
-                        ok: got >= itemFull - 1e-6,
+                        correct: correctNotes.length ? correctNotes.join(' + ') + '（' + (correct.typeName || '—') + '）' : '—',
+                        ok: correctNotes.length > 0 && got >= itemFull - 1e-6,
                         got: got,
                         full: itemFull
                     });
@@ -17590,13 +17615,14 @@ function submitExamAnswers() {
 }
 
 function _gradeRhythm(userAns, correct, scoreTimeSig, scorePerBar) {
-    const userTS = userAns.timeSig;
+    const ua = userAns || {};
+    const userTS = ua.timeSig || '';
     const tsOk = userTS === correct.timeSignature;
     let score = tsOk ? scoreTimeSig : 0;
     const barResults = [];
     for (let b = 0; b < correct.bars; b++) {
-        const correctBar = correct.measures[b];
-        const userBar = userAns.bars[b] || [];
+        const correctBar = (correct.measures && correct.measures[b]) || [];
+        const userBar = (ua.bars && ua.bars[b]) || [];
         let barOk = tsOk && userBar.length === correctBar.length;
         if (barOk) {
             for (let j = 0; j < correctBar.length; j++) {
@@ -17614,15 +17640,16 @@ function _gradeRhythm(userAns, correct, scoreTimeSig, scorePerBar) {
 }
 
 function _gradeMelody(userAns, correct, scorePerItem) {
-    const userKey = userAns.key;
-    const userTS = userAns.timeSig;
+    const ua = userAns || {};
+    const userKey = ua.key || '';
+    const userTS = ua.timeSig || '';
     const keyOk = userKey === correct.key;
     const tsOk = userTS === correct.timeSignature;
     let score = (keyOk ? scorePerItem : 0) + (tsOk ? scorePerItem : 0);
     const barResults = [];
     for (let b = 0; b < correct.bars; b++) {
-        const correctBar = correct.measures[b] || [];
-        const userBar = userAns.bars[b] || [];
+        const correctBar = (correct.measures && correct.measures[b]) || [];
+        const userBar = (ua.bars && ua.bars[b]) || [];
 
         // Normalize to comparable strings: pitch (enharmonic-aware) + duration|dots
         const normalize = (n) => {
