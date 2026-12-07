@@ -4053,6 +4053,19 @@ body {
     border-radius: 8px;
 }
 
+/* 旋律输入时关闭浏览器滚动锚定，避免加音符后页面突然跳动 */
+#melody-page,
+#melody-page .container,
+#melody-page .exercise-page,
+#vexflow-container-melody {
+    overflow-anchor: none;
+}
+
+/* 给旋律页底部留出滚动余量，使当前输入光标能真正居中在屏幕中间 */
+#melody-page .exercise-page {
+    padding-bottom: 170px;
+}
+
 .melody-key-meter-section {
     display: flex;
     gap: 8px;

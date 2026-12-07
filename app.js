@@ -7309,6 +7309,7 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
         const cursorX = lastNoteX != null ? lastNoteX + 45 : 130;
         const cursorTopY = (lastNoteX != null ? lastLineY + 30 : 30); // 最后音符所在行顶线
         const svg = container.querySelector('svg');
+        let cursorLine = null;
         if (svg) {
             const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
             line.setAttribute('x1', cursorX);
@@ -7319,12 +7320,19 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
             line.setAttribute('stroke-width', '2');
             line.setAttribute('stroke-dasharray', '5,4');
             svg.appendChild(line);
+            cursorLine = line;
         }
         if (container.scrollWidth > container.clientWidth) {
             container.scrollLeft = Math.max(0, cursorX - container.clientWidth / 2);
         }
         if (container.scrollHeight > container.clientHeight) {
             container.scrollTop = Math.max(0, lastLineY + lineHeight / 2 - container.clientHeight / 2);
+        }
+        // 把当前输入光标稳定放在可视区域中间，避免每加一个音符页面上下跳动
+        if (cursorLine) {
+            try {
+                cursorLine.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+            } catch (e) { /* 老浏览器忽略 */ }
         }
     }
 }
