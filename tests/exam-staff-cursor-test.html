@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>exam-staff-cursor-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="exam-staff-area" style="width:900px"></div>
+    <div id="exam-input-area"></div>
+    <div id="vexflow-container-melody" style="width:900px"></div>
+    <div id="rhythm-staff-container" style="width:900px"></div>
+    <select id="beat-type-rhythm"><option value="1" selected>一拍</option></select>
+    <select id="quantity-rhythm"><option value="4" selected>4</option></select>
+    <div class="rhythm-answer-slot"></div>
+    <div class="rhythm-answer-slot"></div>
+    <div class="rhythm-answer-slot"></div>
+    <div class="rhythm-answer-slot"></div>
+
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            function clickFirstBeat(selector) {
+                const rects = document.querySelectorAll(selector);
+                if (!rects.length) return false;
+                rects[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                return true;
+            }
+            try {
+                ok(!!(window.Vex && Vex.Flow), 'VexFlow loaded');
+
+                // 综合考试：节奏题按拍点击 + 虚线光标
+                examState.questions = [{ type: 'rhythm', count: 2 }];
+                examState.answers = [{ timeSig: '2/4', bars: [[], []] }];
+                examState.currentQuestion = 1;
+                examState.selectedMeasure = 0;
+                examState.selectedBeat = 0;
+                renderExamStaffSVG(1);
+                ok(document.querySelectorAll('#exam-staff-area svg line[stroke-dasharray]').length > 0,
+                    '考试节奏：有虚线光标');
+                ok(clickFirstBeat('#exam-staff-area .exam-beat-hit'), '考试节奏：有按拍点击区');
+                ok(examState.selectedMeasure === 0 && examState.selectedBeat === 0,
+                    '考试节奏：点击定位到第 1 小节第 1 拍');
+
+                // 综合考试：旋律题按拍点击 + 定点写入不清空后面
+                examState.questions = [{ type: 'melody', count: 2 }];
+                examState.answers = [{ timeSig: '2/4', key: 'C', bars: [[], []] }];
+                examState.currentQuestion = 1;
+                examState.selectedMeasure = 0;
+                examState.selectedBeat = 0;
+                examState.melodyDuration = 'q';
+                examState.melodyDots = 0;
+                examState.melodyScaleType = 'major';
+                handleExamMelodyPiano('C4');
+                handleExamMelodyPiano('D4');
+                renderExamStaffSVG(1);
+                ok(document.querySelectorAll('#exam-staff-area svg line[stroke-dasharray]').length > 0,
+                    '考试旋律：有虚线光标');
+                examState.selectedMeasure = 0;
+                examState.selectedBeat = 0;
+                renderExamStaffSVG(1);
+                handleExamMelodyPiano('G4');
+                const exBar = examState.answers[0].bars[0];
+                ok(exBar.length === 2 && exBar[0].pitch === 'G4' && exBar[1].pitch === 'D4',
+                    '考试旋律：定点修改第 1 音，后面的音保留 (got ' + exBar.map(n => n.pitch).join(',') + ')');
+
+                // 旋律听辨模块：光标与按拍定位、定点修改
+                melodyAppState.inputNotes = [
+                    { pitch: 'C4', duration: 'q', dots: 0 },
+                    { pitch: 'D4', duration: 'q', dots: 0 },
+                    { pitch: 'E4', duration: 'q', dots: 0 }
+                ];
+                melodyAppState.editBeat = 0;
+                renderMelodyStaffVexflow(document.getElementById('vexflow-container-melody'), melodyAppState.inputNotes, '4/4', 'C', true);
+                ok(document.querySelectorAll('#vexflow-container-melody svg line[stroke-dasharray]').length > 0,
+                    '旋律模块：有虚线光标');
+                ok(clickFirstBeat('#vexflow-container-melody svg rect[fill="transparent"]'), '旋律模块：有按拍点击区');
+                melodyAppState.currentPitch = 'G4';
+                melodyAppState.currentDuration = 'q';
+                melodyAppState.currentDots = 0;
+                melodyAppState.restModeOn = false;
+                addMelodyNote();
+                ok(melodyAppState.inputNotes.length === 3
+                    && melodyAppState.inputNotes[0].pitch === 'G4'
+                    && melodyAppState.inputNotes[1].pitch === 'D4',
+                    '旋律模块：定点修改第 1 音，后面的音保留 (got ' + melodyAppState.inputNotes.map(n => n.pitch).join(',') + ')');
+
+                // 单个短音符（不满一小节）也不能触发 VexFlow IncompleteVoice
+                melodyAppState.inputNotes = [{ pitch: 'C4', duration: '8', dots: 0 }];
+                melodyAppState.editBeat = null;
+                renderMelodyStaffVexflow(document.getElementById('vexflow-container-melody'), melodyAppState.inputNotes, '4/4', 'C', true);
+                ok(document.querySelectorAll('#vexflow-container-melody svg path').length > 0,
+                    '旋律模块：单个八分音符可正常渲染');
+
+                // 节奏听辨模块：虚线光标 + 按拍点击定位槽位
+                rhythmAppState.currentFunction = 'rhythm';
+                rhythmAppState.selectedRhythms = [null, null, null, null];
+                rhythmAppState.activeSlotIndex = -1;
+                renderRhythmStaff();
+                ok(document.querySelectorAll('#rhythm-staff-container svg line[stroke-dasharray]').length > 0,
+                    '节奏模块：有虚线光标');
+                const rhythmHits = document.querySelectorAll('#rhythm-staff-container svg rect[fill="transparent"]');
+                ok(rhythmHits.length > 0, '节奏模块：有按拍点击区');
+                rhythmHits[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                ok(rhythmAppState.activeSlotIndex === 0, '节奏模块：点击定位到第 1 个槽位');
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail === 0 ? 'PASS ' : 'FAIL ') + pass + '/' + (pass + fail));
+            document.getElementById('out').textContent = lines.join('\n');
+        })();
+    </script>
+</body>
+
+</html>

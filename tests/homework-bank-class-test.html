@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>homework-bank-class-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="homework-app"></div>
+
+    <script>
+        window.isTeacherUser = function () { return false; };
+        window.__testUser = { school: '测试学校', majorClass: '2026级音乐学1班', name: '测试学生', saved: true };
+        window.getSavedUserInfo = function () { return window.__testUser; };
+    </script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script src="../homework.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            function setClass(cls, school) {
+                window.__testUser = { school: school || '测试学校', majorClass: cls, name: '测试学生', saved: true };
+            }
+            try {
+                const T = window.HomeworkAppTest;
+                ok(!!T, 'HomeworkAppTest loaded');
+
+                ok(T.normalizeClassName('2026级音乐学1班') === '2026级音乐学班', '音乐学1班归入同年级音乐学班');
+                ok(T.normalizeClassName('2026级音乐学2班') === '2026级音乐学班', '音乐学2班归入同年级音乐学班');
+                ok(T.normalizeClassName('2026级音乐学3班') === '2026级音乐学班', '音乐学3班归入同年级音乐学班');
+                ok(T.normalizeClassName('2025级音乐学3班') === '2025级音乐学班', '不同年级音乐学班互不混合');
+                ok(T.normalizeClassName('2026级音乐学卓越班') === '2026级音乐学卓越班', '音乐学卓越班独立');
+                ok(T.normalizeClassName('2026级音乐表演班') === '2026级音乐表演班', '音乐表演班共享');
+                ok(T.normalizeClassName('2026级音乐表演2班') === '2026级音乐表演班', '音乐表演2班归入音乐表演班');
+
+                setClass('2026级音乐学1班');
+                const key1 = T.bankContextKey();
+                setClass('2026级音乐学3班');
+                const key3 = T.bankContextKey();
+                ok(key1 === key3, '音乐学1班与3班使用同一个题库上下文');
+
+                // 旧版按具体班级存储的题库自动迁移、合并
+                const oldBank = {
+                    contexts: {
+                        '测试学校|2026级音乐学1班': { updatedAt: 10, questions: { 'A1::single': { xml: 'x1', updatedAt: 10 } } },
+                        '测试学校|2026级音乐学3班': { updatedAt: 20, questions: { 'A1::single': { xml: 'x3', updatedAt: 20 }, 'A1::interval': { xml: 'i3', updatedAt: 20 } } },
+                        '测试学校|2026级音乐学卓越班': { updatedAt: 30, questions: { 'A1::single': { xml: 'z', updatedAt: 30 } } }
+                    }
+                };
+                T.migrateBankContexts(oldBank);
+                ok(oldBank.contexts['测试学校|2026级音乐学班'] && oldBank.contexts['测试学校|2026级音乐学班'].questions['A1::single'].xml === 'x3',
+                    '旧班级题库合并后保留最新谱例');
+                ok(oldBank.contexts['测试学校|2026级音乐学班'].questions['A1::interval'].xml === 'i3',
+                    '旧班级题库合并后保留全部题目');
+                ok(!oldBank.contexts['测试学校|2026级音乐学1班'] && !oldBank.contexts['测试学校|2026级音乐学3班'],
+                    '旧班级键迁移为共享题库键');
+                ok(oldBank.contexts['测试学校|2026级音乐学卓越班'].questions['A1::single'].xml === 'z',
+                    '音乐学卓越班题库不被合并');
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail === 0 ? 'PASS ' : 'FAIL ') + pass + '/' + (pass + fail));
+            document.getElementById('out').textContent = lines.join('\n');
+        })();
+    </script>
+</body>
+
+</html>

@@ -82,6 +82,17 @@
                     '旋律：休止 + 8 分 = 八分休止');
                 ok(melodyAppState.restModeOn === false, '旋律：休止写完后自动关闭');
 
+                // 定点修改：回到第 1 拍改音，后面的音保留
+                const beforeEdit = melodyAppState.inputNotes.slice();
+                melodyAppState.quickOctave = 4;
+                melodyAppState.quickAcc = 0;
+                melodyAppState.editBeat = 0;
+                melodyQuickNote('G');
+                ok(melodyAppState.inputNotes.length === beforeEdit.length
+                    && melodyAppState.inputNotes[0].pitch === 'G4'
+                    && melodyAppState.inputNotes[1].pitch === beforeEdit[1].pitch,
+                    '旋律：定点修改第 1 音，后面的音保留');
+
                 // ---------- 2. 综合考试：快速记写条 ----------
                 examState.questions = [{ type: 'melody', count: 2 }];
                 examState.answers = [{ timeSig: '2/4', bars: [[], []] }];

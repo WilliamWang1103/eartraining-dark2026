@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>learning-analysis-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="report-modal" style="display:none;"><div id="report-modal-content"></div></div>
+
+    <script>
+        window.__testUser = { school: '测试学校', majorClass: '2026级音乐学1班', name: '分析同学', saved: true };
+        window.getSavedUserInfo = function () { return window.__testUser; };
+        window.isTeacherUser = function () { return false; };
+    </script>
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            try {
+                learningManager.clearAllData();
+                chordAppState.userInfo = window.__testUser;
+
+                const modules = [
+                    ['single', 92, 100], ['interval', 88, 100], ['chord', 84, 100],
+                    ['rhythm', 76, 100], ['melody', 90, 100]
+                ];
+                modules.forEach(([module, score, full], i) => {
+                    recordAssessmentSafe('moduleTest', {
+                        module: module, title: module + '测试', score: score, full: full,
+                        correct: score / 5, total: 20, accuracy: score, elapsed: 300,
+                        userInfo: window.__testUser
+                    });
+                });
+                recordAssessmentSafe('exam', {
+                    module: 'exam', title: '综合考试', score: 82, full: 100,
+                    total: 5, accuracy: 82, elapsed: 600, userInfo: window.__testUser
+                });
+                recordAssessmentSafe('homework', {
+                    module: 'homework', title: '作业一', score: 86, full: 100,
+                    total: 6, accuracy: 86, elapsed: 500, userInfo: window.__testUser
+                });
+
+                // 榜单：当前用户分别位于第 1 / 2 / 3 名
+                localStorage.setItem('singlePitchLeaderboard_v1_C大调_1', JSON.stringify([
+                    { name: '分析同学', school: '测试学校', score: 95, time: 80 },
+                    { name: '其他同学', school: '测试学校', score: 90, time: 90 }
+                ]));
+                localStorage.setItem('intervalLeaderboard_pitch_C大调_1', JSON.stringify([
+                    { name: '其他同学', school: '测试学校', score: 96, time: 80 },
+                    { name: '分析同学', school: '测试学校', score: 94, time: 90 }
+                ]));
+                localStorage.setItem('chordLeaderboard_pitch_C大调_1', JSON.stringify([
+                    { name: '其他同学', school: '测试学校', score: 98, time: 70 },
+                    { name: '其他同学2', school: '测试学校', score: 97, time: 75 },
+                    { name: '分析同学', school: '测试学校', score: 93, time: 85 }
+                ]));
+                localStorage.setItem('melodyLeaderboard', JSON.stringify([
+                    { name: '分析同学', school: '测试学校', score: 88, timeSeconds: 100 }
+                ]));
+
+                const analysis = buildStageAnalysis();
+                ok(analysis.moduleStats.single.count === 1 && analysis.moduleStats.single.avg === 92,
+                    '模块测试成绩按模块汇总');
+                ok(analysis.examStats.count === 1 && analysis.examStats.avg === 82,
+                    '综合考试成绩独立汇总');
+                ok(analysis.homeworkStats.count === 1 && analysis.homeworkStats.avg === 86,
+                    '作业成绩独立汇总');
+                ok(analysis.history.length === 7, '三次测评类型共 7 条记录');
+                ok(analysis.leaderboard.honors.myBoardCount === 4, '识别到 4 个本人上榜的榜单');
+                ok(analysis.leaderboard.honors.bestRank === 1, '榜单最佳名次为第 1 名');
+                ok(analysis.leaderboard.honors.top3Count >= 3, '统计榜单前三次数');
+                ok(analysis.stageName.indexOf('阶段') >= 0, '生成阶段性水平称号');
+
+                const stageHtml = renderStageAnalysisHTML(analysis);
+                ok(stageHtml.indexOf('学习情况') >= 0 && stageHtml.indexOf('学习效果') >= 0 && stageHtml.indexOf('荣誉情况') >= 0,
+                    '阶段分析包含学习情况 / 效果 / 荣誉');
+                const overview = renderAssessmentOverviewHTML(analysis);
+                ok(overview.indexOf('各版块测试成绩') >= 0 && overview.indexOf('综合考试') >= 0 && overview.indexOf('作业成绩') >= 0,
+                    '测评概览包含模块测试 / 综合考试 / 作业');
+                const honors = renderLeaderboardHonorsHTML(analysis);
+                ok(honors.indexOf('风云榜单荣誉') >= 0 && honors.indexOf('最佳第 1 名') >= 0,
+                    '榜单分析包含荣誉摘要和最佳名次');
+
+                showLearningPathModal();
+                const modalText = document.getElementById('report-modal-content').textContent;
+                ok(modalText.indexOf('阶段性水平') >= 0 && modalText.indexOf('风云榜单荣誉') >= 0,
+                    'AI学习分析弹窗渲染新分析区块');
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail === 0 ? 'PASS ' : 'FAIL ') + pass + '/' + (pass + fail));
+            document.getElementById('out').textContent = lines.join('\n');
+        })();
+    </script>
+</body>
+
+</html>

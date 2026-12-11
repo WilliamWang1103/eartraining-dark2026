@@ -82,16 +82,45 @@
                 ok(afterRhythm > baseRhythm, '节奏：插入节奏型后五线谱即时出现音符');
                 window.HomeworkApp.rhythmInsert('休止1拍');
                 ok(staffMarks() > afterRhythm, '节奏：休止符也上屏');
+                ok(document.querySelectorAll('#hw-staff svg line[stroke-dasharray]').length > 0, '节奏：五线谱有虚线光标');
+
+                // 节奏定点修改：点第 1 小节第 1 拍，替换该处，后续休止符保留
+                const rectsR = document.querySelectorAll('#hw-staff svg rect[fill="transparent"]');
+                ok(rectsR.length >= 8, '节奏：每拍都有可点击定位区');
+                rectsR[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                const rhyState = window.HomeworkAppTest.getRhythmState('A1', 'rhythm24');
+                ok(rhyState.cursor && rhyState.cursor.bar === 0 && rhyState.cursor.beat === 0, '节奏：点击后光标定位到第 1 小节第 1 拍');
+                window.HomeworkApp.rhythmInsert('2个八分');
+                const barsAfter = window.HomeworkAppTest.getRhythmState('A1', 'rhythm24').bars[0];
+                ok(barsAfter.some(e => e.pattern === '2个八分') && barsAfter.some(e => e.pattern === '休止1拍'),
+                    '节奏：定点替换不清空后面的拍子 (got ' + barsAfter.map(e => e.pattern).join(',') + ')');
+
+                // 空拍占位：在第 2 拍写入，前面的空拍不画休止符但不能让音符错位
+                const rectsR2 = document.querySelectorAll('#hw-staff svg rect[fill="transparent"]');
+                rectsR2[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                window.HomeworkApp.rhythmInsert('四分');
+                ok(staffMarks() > 0, '节奏：中间空拍仍能正常渲染而不报错');
 
                 // 旋律：点音名后上屏
                 window.HomeworkApp.selectQuestion(5);
                 window.HomeworkApp.setTimeSig('4/4');
                 const baseMelody = staffMarks();
                 window.HomeworkApp.melodyQuickNote('C');
+                window.HomeworkApp.melodyQuickNote('D');
+                window.HomeworkApp.melodyQuickNote('E');
                 const afterMelody = staffMarks();
                 ok(afterMelody > baseMelody, '旋律：点音名后五线谱即时出现音符');
                 window.HomeworkApp.melodyRest(1, '四分休止');
                 ok(staffMarks() > afterMelody, '旋律：休止符也上屏');
+                ok(document.querySelectorAll('#hw-staff svg line[stroke-dasharray]').length > 0, '旋律：五线谱有虚线光标');
+
+                // 旋律定点修改：回到第 1 拍把 C 改成 G，后面的 D/E 保留
+                const rectsM = document.querySelectorAll('#hw-staff svg rect[fill="transparent"]');
+                rectsM[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                window.HomeworkApp.melodyInput('G4');
+                const melNotes = window.HomeworkAppTest.getAnswerState('A1', 'melody').notes;
+                ok(melNotes.length === 4 && melNotes[0].midi === 67 && melNotes[1].midi === 62,
+                    '旋律：定点替换第 1 音，后面的音保留 (got ' + melNotes.map(n => n.midi).join(',') + ')');
             } catch (e) {
                 fail++;
                 lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));

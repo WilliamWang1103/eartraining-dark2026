@@ -179,6 +179,7 @@ const melodyAppState = {
     selectedKey: null, // 用户选择的调性
     selectedTimeSignature: null, // 用户选择的拍号
     inputNotes: [], // 用户输入的音符 [{pitch, duration, dots}]
+    editBeat: null, // 当前定位的拍位（五线谱虚线光标/定点修改）
     currentPitch: null, // 当前选中的音高（钢琴键）
     currentDuration: 'q', // 当前选中的时值
     currentDots: 0, // 当前附点数
@@ -2440,6 +2441,10 @@ function endChordTestMode() {
 
     // 更新风云榜单
     updateChordLeaderboard();
+    recordModuleTestAssessment('chord', chordAppState, 100, {
+        function: chordAppState.currentFunction,
+        scale: chordAppState.currentScale
+    });
 
     // 测试模式按得分率分层奖励经验
     awardTestXp(chordAppState.totalQuestions > 0 ? Math.round(chordAppState.correct / chordAppState.totalQuestions * 100) : 0);
@@ -4679,6 +4684,10 @@ function endSingleTestMode() {
 
     // 更新风云榜单
     updateLeaderboard();
+    recordModuleTestAssessment('single', singleAppState, 100, {
+        voices: singleAppState.currentVoices,
+        scale: singleAppState.currentScale
+    });
 
     // 测试模式按得分率分层奖励经验
     awardTestXp(singleAppState.totalQuestions > 0 ? Math.round(singleAppState.correct / singleAppState.totalQuestions * 100) : 0);
@@ -4991,6 +5000,10 @@ function endIntervalTestMode() {
 
     // 更新风云榜单
     updateIntervalLeaderboard();
+    recordModuleTestAssessment('interval', intervalAppState, 100, {
+        function: intervalAppState.currentFunction,
+        scale: intervalAppState.currentScale
+    });
 
     // 测试模式按得分率分层奖励经验
     awardTestXp(intervalAppState.totalQuestions > 0 ? Math.round(intervalAppState.correct / intervalAppState.totalQuestions * 100) : 0);
@@ -6844,6 +6857,7 @@ function initMelodyPage() {
     if (melodySelector) melodySelector.addEventListener('change', () => {
         melodyAppState.currentMelody = null;
         melodyAppState.inputNotes = [];
+        melodyAppState.editBeat = null;
         renderMelodyInput();
         updateMelodyStatus('已切换曲目，请点击"随机播放"');
     });
@@ -6854,6 +6868,7 @@ function initMelodyPage() {
         melodyAppState.melodySource = sourceSelect.value;
         melodyAppState.currentMelody = null;
         melodyAppState.inputNotes = [];
+        melodyAppState.editBeat = null;
         renderMelodyInput();
         updateMelodyStatus(melodyAppState.melodySource === 'generated'
             ? '已切换为系统编写旋律，点击"随机播放"生成新题'
@@ -7069,6 +7084,32 @@ function getNoteBeatsForDuration(duration, dots) {
     return dots ? base * 1.5 : base;
 }
 
+// 不可见占位：让不满一小节的音符仍按真实拍位排布，避免光标与音符错位
+function ghostDescriptorsForBeats(beats) {
+    let left = Number(beats) || 0;
+    const out = [];
+    const units = [
+        { beats: 4, duration: 'w', dots: 0 },
+        { beats: 3, duration: 'h', dots: 1 },
+        { beats: 2, duration: 'h', dots: 0 },
+        { beats: 1.5, duration: 'q', dots: 1 },
+        { beats: 1, duration: 'q', dots: 0 },
+        { beats: 0.75, duration: '8', dots: 1 },
+        { beats: 0.5, duration: '8', dots: 0 },
+        { beats: 0.25, duration: '16', dots: 0 }
+    ];
+    while (left > 1e-6) {
+        const u = units.find(x => x.beats <= left + 1e-6);
+        if (!u) break;
+        out.push({ duration: u.duration, dots: u.dots, beats: u.beats, rest: true, ghost: true, breakBeam: true });
+        left -= u.beats;
+    }
+    if (left > 1e-6) {
+        out.push({ duration: '16', dots: 0, beats: left, rest: true, ghost: true, breakBeam: true });
+    }
+    return out;
+}
+
 // 时值信息
 const DURATION_INFO = {
     'w': { label: '全音', dur: 4, headW: 8, headH: 6, fill: 'hollow', stem: false, flag: 0 },
@@ -7151,7 +7192,9 @@ function keyToVexKeySignature(key) {
         'D': 'D', 'b': 'D',
         'A': 'A', 'E': 'E',
         'F': 'F', 'd': 'F', 'g': 'F',
-        'Bb': 'Bb', 'Eb': 'Eb'
+        'Bb': 'Bb', 'Eb': 'Eb',
+        'F#': 'F#', 'C#': 'C#',
+        'Cb': 'Cb', 'Gb': 'Gb', 'Db': 'Db', 'Ab': 'Ab'
     };
     return map[key] || 'C';
 }
@@ -7168,11 +7211,17 @@ function buildMelodyVexNotes(notes, key) {
     const created = notes.map(n => {
         const isRest = n.rest || n.pitch === 'rest';
         const isTriplet = n.duration === 'triplet';
+        const isGhost = !!n.ghost;
         const baseDur = isTriplet ? '8' : String(n.duration).replace('.', '');
         const dots = n.dots || (String(n.duration).includes('.') ? 1 : 0);
         let dur = baseDur;
         if (dots && !isTriplet) dur += 'd';
         if (isRest) dur += 'r';
+        if (isGhost) {
+            const ghost = new VF.GhostNote({ duration: dur });
+            totalBeats += getNoteBeatsForDuration(n.duration, dots);
+            return { vfNote: ghost, baseDur, isTriplet: false, isRest: true, isGhost: true };
+        }
         const vfNote = new VF.StaveNote({ keys: isRest ? ['b/4'] : [pitchToVexKey(n.pitch)], duration: dur });
         if (!isRest) {
             const acc = pitchAccidentalForKey(n.pitch, keyAccMap);
@@ -7206,7 +7255,7 @@ function buildMelodyVexNotes(notes, key) {
     flushBeam();
 
     created.forEach(it => vfNotes.push(it.vfNote));
-    return { notes: vfNotes, beams, tuplets, totalBeats: Math.max(1, Math.round(totalBeats * 1000) / 1000) };
+    return { notes: vfNotes, beams, tuplets, totalBeats: Math.round(totalBeats * 1000) / 1000 };
 }
 
 // 用 VexFlow 渲染旋律五线谱（谱号 + 拍号 + 调号 + 按小节分段 + 小节线）
@@ -7242,10 +7291,7 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
 
     const staveGap = 0; // 小节间无间距，紧贴
     // 每个小节基础宽度（按拍数，更贴合内容，避免末尾窄条空白）
-    const baseWidths = measures.map(m => {
-        const beats = m.reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || (String(n.duration).includes('.') ? 1 : 0)), 0) || beatsPerMeasure;
-        return Math.max(80, 30 + beats * 50);
-    });
+    const baseWidths = measures.map(() => Math.max(80, 30 + beatsPerMeasure * 50));
 
     // 多行换行：手机每行 4 小节；宽屏按容器宽度自动增加到 6~8 小节
     const measuresPerLine = Math.max(4, Math.min(8, Math.round(((container.clientWidth || 400) - 40) / 150)));
@@ -7282,6 +7328,15 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
     renderer.resize(width, height);
     const ctx = renderer.getContext();
 
+    // 记录每小节的拍位起点与 VexFlow 几何，供虚线光标和按拍点击使用
+    const measureStartBeats = [];
+    let accBeats = 0;
+    measures.forEach(m => {
+        measureStartBeats.push(accBeats);
+        accBeats += m.reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || (String(n.duration).includes('.') ? 1 : 0)), 0);
+    });
+    const geoms = [];
+
     let lastNoteX = null;
     let lastLineY = 0;
     lines.forEach((lineMeasures, lineIdx) => {
@@ -7305,7 +7360,11 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
             stave.setContext(ctx).draw();
 
             if (m.length) {
-                const built = buildMelodyVexNotes(m, key);
+                const usedBeats = m.reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || (String(n.duration).includes('.') ? 1 : 0)), 0);
+                const padded = usedBeats < beatsPerMeasure - 0.001
+                    ? m.concat(ghostDescriptorsForBeats(beatsPerMeasure - usedBeats))
+                    : m;
+                const built = buildMelodyVexNotes(padded, key);
                 if (built.notes.length) {
                     const voice = new VF.Voice({ num_beats: built.totalBeats, beat_value: beatValue });
                     voice.addTickables(built.notes);
@@ -7318,39 +7377,77 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
                     lastLineY = lineY;
                 }
             }
+            geoms.push({
+                mi: mi,
+                noteStart: stave.getNoteStartX(),
+                noteEnd: stave.getNoteEndX(),
+                x: stave.getX(),
+                width: stave.getWidth(),
+                y: lineY
+            });
             x += baseWidths[mi] + extra + staveGap;
         });
     });
 
-    // 虚线光标 + 居中跟随（仅用户输入时显示）
+    // 虚线光标 + 按拍定位（点击五线谱选择可修改的拍位）
     if (showCursor) {
-        const cursorX = lastNoteX != null ? lastNoteX + 45 : 130;
-        const cursorTopY = (lastNoteX != null ? lastLineY + 30 : 30); // 最后音符所在行顶线
+        const totalBeats = (notes || []).reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || (String(n.duration).includes('.') ? 1 : 0)), 0);
+        let cursorBeat = melodyAppState.editBeat;
+        if (cursorBeat == null || !isFinite(cursorBeat)) cursorBeat = totalBeats;
+        cursorBeat = Math.max(0, Math.min(totalBeats, cursorBeat));
+
+        let ci = 0;
+        for (let i = 0; i < measures.length; i++) {
+            if (cursorBeat >= measureStartBeats[i] - 1e-6) ci = i;
+        }
+        const g = geoms.find(item => item.mi === ci) || geoms[0];
         const svg = container.querySelector('svg');
-        let cursorLine = null;
-        if (svg) {
+        if (svg && g) {
+            const measureBeats = (measures[ci] || []).reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || (String(n.duration).includes('.') ? 1 : 0)), 0);
+            const usedBeats = Math.max(1, measureBeats || beatsPerMeasure);
+            const noteStart = g.noteStart;
+            const noteEnd = g.noteEnd != null ? g.noteEnd : g.x + g.width - 10;
+            const beatW = (noteEnd - noteStart) / Math.max(beatsPerMeasure, usedBeats);
+            const localBeat = Math.max(0, cursorBeat - measureStartBeats[ci]);
+            const cursorX = noteStart + localBeat * beatW;
+
             const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
             line.setAttribute('x1', cursorX);
-            line.setAttribute('y1', cursorTopY);
+            line.setAttribute('y1', g.y + 20);
             line.setAttribute('x2', cursorX);
-            line.setAttribute('y2', cursorTopY + 40);
+            line.setAttribute('y2', g.y + 62);
             line.setAttribute('stroke', '#ff9800');
             line.setAttribute('stroke-width', '2');
             line.setAttribute('stroke-dasharray', '5,4');
+            line.setAttribute('pointer-events', 'none');
             svg.appendChild(line);
-            cursorLine = line;
-        }
-        if (container.scrollWidth > container.clientWidth) {
-            container.scrollLeft = Math.max(0, cursorX - container.clientWidth / 2);
-        }
-        if (container.scrollHeight > container.clientHeight) {
-            container.scrollTop = Math.max(0, lastLineY + lineHeight / 2 - container.clientHeight / 2);
-        }
-        // 把当前输入光标稳定放在可视区域中间，避免每加一个音符页面上下跳动
-        if (cursorLine) {
-            try {
-                cursorLine.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
-            } catch (e) { /* 老浏览器忽略 */ }
+
+            // 每小节按拍的热区：点击后光标定位到该拍，后续音不受影响
+            geoms.forEach(geo => {
+                const bpb = beatsPerMeasure;
+                const w = (geo.noteEnd - geo.noteStart) / bpb;
+                for (let b = 0; b < bpb; b++) {
+                    const hit = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                    hit.setAttribute('x', String(geo.noteStart + b * w));
+                    hit.setAttribute('y', String(geo.y - 2));
+                    hit.setAttribute('width', String(w));
+                    hit.setAttribute('height', '56');
+                    hit.setAttribute('fill', 'transparent');
+                    hit.setAttribute('cursor', 'pointer');
+                    hit.addEventListener('click', () => {
+                        melodyAppState.editBeat = measureStartBeats[geo.mi] + b;
+                        renderMelodyInput();
+                    });
+                    svg.appendChild(hit);
+                }
+            });
+
+            if (container.scrollWidth > container.clientWidth) {
+                container.scrollLeft = Math.max(0, cursorX - container.clientWidth / 2);
+            }
+            if (container.scrollHeight > container.clientHeight) {
+                container.scrollTop = Math.max(0, g.y + lineHeight / 2 - container.clientHeight / 2);
+            }
         }
     }
 }
@@ -8124,6 +8221,30 @@ function toggleMelodyRestMode() {
     updateMelodyStatus(melodyAppState.restModeOn ? '休止模式已开启：点「添加音符」输入休止符' : '休止模式已关闭：点「添加音符」输入音符');
 }
 
+// 在定位拍写入/替换音符：后面的音只位移，不清空
+function writeMelodyNoteAtCursor(note) {
+    const notes = melodyAppState.inputNotes || [];
+    const total = notes.reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || (String(n.duration).includes('.') ? 1 : 0)), 0);
+    let cursor = melodyAppState.editBeat;
+    if (cursor == null || !isFinite(cursor)) cursor = total;
+    cursor = Math.max(0, Math.min(total, cursor));
+    let idx = -1;
+    let start = 0;
+    for (let i = 0; i < notes.length; i++) {
+        const end = start + getNoteBeatsForDuration(notes[i].duration, notes[i].dots || (String(notes[i].duration).includes('.') ? 1 : 0));
+        if (cursor < end - 0.001) { idx = i; break; }
+        start = end;
+    }
+    if (idx >= 0) notes.splice(idx, 1, note);
+    else notes.push(note);
+    const afterIdx = idx >= 0 ? idx : notes.length - 1;
+    let after = 0;
+    for (let i = 0; i <= afterIdx && i < notes.length; i++) {
+        after += getNoteBeatsForDuration(notes[i].duration, notes[i].dots || (String(notes[i].duration).includes('.') ? 1 : 0));
+    }
+    melodyAppState.editBeat = Math.round(after * 1000) / 1000;
+}
+
 function addMelodyNote() {
     const isRest = melodyAppState.restModeOn;
     if (!isRest && !melodyAppState.currentPitch) {
@@ -8136,7 +8257,7 @@ function addMelodyNote() {
         dots: melodyAppState.currentDots,
         rest: isRest
     };
-    melodyAppState.inputNotes.push(note);
+    writeMelodyNoteAtCursor(note);
     // 输入休止符后自动关闭休止开关，避免连续误输
     if (isRest) setMelodyRestMode(false);
     renderMelodyInput();
@@ -8317,6 +8438,7 @@ function deleteLastMelodyNote() {
         return;
     }
     melodyAppState.inputNotes.pop();
+    melodyAppState.editBeat = melodyAppState.inputNotes.reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || (String(n.duration).includes('.') ? 1 : 0)), 0);
     renderMelodyInput();
     updateMelodyStatus(`已删除末音，剩余${melodyAppState.inputNotes.length}个音符`);
 }
@@ -8324,6 +8446,7 @@ function deleteLastMelodyNote() {
 // 清空音符
 function clearMelodyNotes() {
     melodyAppState.inputNotes = [];
+    melodyAppState.editBeat = null;
     renderMelodyInput();
     updateMelodyStatus('已清空所有音符');
 }
@@ -8630,6 +8753,7 @@ async function playRandomMelody() {
         melodyAppState.currentMelody = melody;
         // 清空输入
         melodyAppState.inputNotes = [];
+        melodyAppState.editBeat = null;
         melodyAppState.selectedKey = null;
         melodyAppState.selectedTimeSignature = null;
         const keySel = document.getElementById('key-selector-melody');
@@ -8662,6 +8786,7 @@ async function playSpecifiedMelody() {
         const melody = getSpecifiedMelody();
         melodyAppState.currentMelody = melody;
         melodyAppState.inputNotes = [];
+        melodyAppState.editBeat = null;
         melodyAppState.selectedKey = null;
         melodyAppState.selectedTimeSignature = null;
         const keySel = document.getElementById('key-selector-melody');
@@ -9022,6 +9147,10 @@ function endMelodyTestMode() {
     stopTimeUpdateMelody();
     updateMelodyStatus('测试已结束');
     updateMelodyLeaderboard();
+    recordModuleTestAssessment('melody', melodyAppState, Math.max(1, melodyAppState.totalQuestions * 20), {
+        key: melodyAppState.selectedKey,
+        timeSignature: melodyAppState.selectedTimeSignature
+    });
 
     // 测试模式按得分率分层奖励经验
     awardTestXp(melodyAppState.totalQuestions > 0 ? Math.round(melodyAppState.correct / melodyAppState.totalQuestions * 100) : 0);
@@ -9775,6 +9904,7 @@ function buildVexRhythmNotes(descriptors, pitch = 'b/4') {
     const created = descriptors.map(d => {
         const isTriplet = d.duration === 'triplet';
         const isRest = !!d.rest;
+        const isGhost = !!d.ghost;
         let dur;
         if (isRest) {
             // 休止符：时值 + (附点)d + r 后缀（qr/8r/16r/hr/qdr/8dr；三连音用 8r）
@@ -9782,6 +9912,12 @@ function buildVexRhythmNotes(descriptors, pitch = 'b/4') {
         } else {
             dur = isTriplet ? '8' : d.duration;
             if (d.dots && !isTriplet) dur = dur + 'd';
+        }
+        if (isGhost) {
+            // 不可见的占位音符：用于把后面的音符推到正确的拍位，不画休止符
+            const ghost = new VF.GhostNote({ duration: dur });
+            totalBeats += (d.beats || 0);
+            return { note: ghost, baseDur: isTriplet ? '8' : d.duration, isTriplet: false, isRest: true, isGhost: true, breakBeam: false };
         }
         const note = new VF.StaveNote({ keys: [pitch], duration: dur });
         // 附点（音符与休止符都需手动 addDot 渲染出圆点）
@@ -9797,7 +9933,7 @@ function buildVexRhythmNotes(descriptors, pitch = 'b/4') {
         if (tripRun.length === 3) tuplets.push(new VF.Tuplet(tripRun, { num_notes: 3, notes_occupied: 2, ratioed: false }));
         tripRun = [];
     };
-    created.forEach(it => { if (it.isTriplet) tripRun.push(it.note); else flushTriplet(); });
+    created.forEach(it => { if (it.isTriplet && !it.isGhost) tripRun.push(it.note); else flushTriplet(); });
     flushTriplet();
 
     // 3) 符杠：连续八分/十六分音符（跳过休止符），遇断点/长音符/休止符断开
@@ -9818,7 +9954,7 @@ function buildVexRhythmNotes(descriptors, pitch = 'b/4') {
     flushBeam();
 
     created.forEach(it => notes.push(it.note));
-    return { notes, beams, tuplets, totalBeats: Math.max(1, Math.round(totalBeats * 1000) / 1000) };
+    return { notes, beams, tuplets, totalBeats: Math.round(totalBeats * 1000) / 1000 };
 }
 
 // 渲染节奏五线谱（按小节分段，显示小节线）
@@ -9875,7 +10011,7 @@ function renderRhythmStaff() {
     const staveGap = 0;
     const widths = [];
     for (let i = 0; i < renderCount; i++) {
-        const beats = (measures[i] || []).reduce((s, d) => s + (d.beats || 0), 0) || beatsPerMeasure;
+        const beats = beatsPerMeasure;
         const extraFirst = i === 0 ? 80 : 0; // 第一小节额外留谱号/拍号空间
         widths.push(Math.max(90, 40 + extraFirst + beats * 55));
     }
@@ -9890,6 +10026,7 @@ function renderRhythmStaff() {
 
     // 逐小节绘制（第一个小节显示谱号/拍号与左竖线，末小节用终止线）
     let x = 10;
+    const geoms = [];
     for (let i = 0; i < renderCount; i++) {
         const stave = new VF.Stave(x, -10, widths[i]);
         if (i === 0) {
@@ -9903,7 +10040,11 @@ function renderRhythmStaff() {
 
         const measureNotes = measures[i] || [];
         if (measureNotes.length) {
-            const built = buildVexRhythmNotes(measureNotes);
+            const usedBeats = measureNotes.reduce((s, d) => s + (d.beats || 0), 0);
+            const padded = usedBeats < beatsPerMeasure - 0.001
+                ? measureNotes.concat(ghostDescriptorsForBeats(beatsPerMeasure - usedBeats))
+                : measureNotes;
+            const built = buildVexRhythmNotes(padded);
             if (built.notes.length) {
                 const voice = new VF.Voice({ num_beats: built.totalBeats, beat_value: 4 });
                 voice.addTickables(built.notes);
@@ -9915,7 +10056,62 @@ function renderRhythmStaff() {
             }
         }
 
+        geoms.push({
+            mi: i,
+            noteStart: stave.getNoteStartX(),
+            noteEnd: stave.getNoteEndX(),
+            top: 5,
+            height: 52
+        });
         x += widths[i] + staveGap;
+    }
+
+    // 虚线光标 + 按拍点击（定位到可修改的槽位）
+    const active = rhythmAppState.activeSlotIndex >= 0 ? rhythmAppState.activeSlotIndex : 0;
+    const slotBeats = isMeter ? beatsPerMeasure : ((beatTypeSelect && beatTypeSelect.value === '2') ? 2 : 1);
+    let cursorGlobal = null;
+    if (active >= 0) {
+        cursorGlobal = isMeter
+            ? active * beatsPerMeasure + (rhythmAppState.measureBeatsFilled[active] || 0)
+            : active * slotBeats;
+    }
+    const svg = container.querySelector('svg');
+    if (svg && cursorGlobal != null) {
+        const cm = Math.max(0, Math.min(renderCount - 1, Math.floor(cursorGlobal / beatsPerMeasure)));
+        const cb = Math.max(0, Math.min(beatsPerMeasure, cursorGlobal - cm * beatsPerMeasure));
+        const g = geoms.find(item => item.mi === cm);
+        if (g) {
+            const beatW = (g.noteEnd - g.noteStart) / beatsPerMeasure;
+            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            const xCursor = g.noteStart + cb * beatW;
+            line.setAttribute('x1', xCursor);
+            line.setAttribute('y1', g.top + 3);
+            line.setAttribute('x2', xCursor);
+            line.setAttribute('y2', g.top + g.height - 3);
+            line.setAttribute('stroke', '#ff9800');
+            line.setAttribute('stroke-width', '2');
+            line.setAttribute('stroke-dasharray', '5,4');
+            line.setAttribute('pointer-events', 'none');
+            svg.appendChild(line);
+        }
+        const slotCount = document.querySelectorAll('.rhythm-answer-slot').length;
+        geoms.forEach(geo => {
+            const w = (geo.noteEnd - geo.noteStart) / beatsPerMeasure;
+            for (let b = 0; b < beatsPerMeasure; b++) {
+                const hit = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                hit.setAttribute('x', String(geo.noteStart + b * w));
+                hit.setAttribute('y', String(geo.top));
+                hit.setAttribute('width', String(w));
+                hit.setAttribute('height', String(geo.height));
+                hit.setAttribute('fill', 'transparent');
+                hit.setAttribute('cursor', 'pointer');
+                hit.addEventListener('click', () => {
+                    const slot = isMeter ? geo.mi : Math.floor((geo.mi * beatsPerMeasure + b) / slotBeats);
+                    if (slot >= 0 && slot < slotCount) activateSlot(slot);
+                });
+                svg.appendChild(hit);
+            }
+        });
     }
 }
 
@@ -10367,6 +10563,10 @@ function endRhythmTestMode() {
 
     // 更新风云榜单
     updateRhythmLeaderboard();
+    recordModuleTestAssessment('rhythm', rhythmAppState, 100, {
+        function: rhythmAppState.currentFunction,
+        beatType: rhythmAppState.paramType
+    });
 
     // 测试模式按得分率分层奖励经验
     awardTestXp(rhythmAppState.totalQuestions > 0 ? Math.round(rhythmAppState.correct / rhythmAppState.totalQuestions * 100) : 0);
@@ -12279,6 +12479,7 @@ const learningManager = {
                 lastStudyDate: null // 最后学习日期
             },
             adaptiveLevel: adaptiveLevel,
+            assessmentHistory: [],  // 测试 / 综合考试 / 作业的结构化成绩
             xp: 0                   // 累计经验值（学习等级，只升不降）
         };
     },
@@ -12339,6 +12540,11 @@ const learningManager = {
         // 确保经验值字段存在
         if (data.xp === undefined || data.xp === null) {
             data.xp = 0;
+        }
+
+        // 确保结构化测评成绩存在
+        if (!Array.isArray(data.assessmentHistory)) {
+            data.assessmentHistory = [];
         }
 
         return data;
@@ -12422,6 +12628,54 @@ const learningManager = {
         this.addXp(data, record);
 
         this.saveData(data);
+    },
+
+    // 记录一次完整测评（模块测试 / 综合考试 / 作业）
+    recordAssessment(kind, record) {
+        const data = this.init();
+        const now = Date.now();
+        const ui = (record && record.userInfo && record.userInfo.name)
+            ? record.userInfo
+            : ((typeof getSavedUserInfo === 'function' ? getSavedUserInfo() : null)
+                || (record && record.userInfo)
+                || (typeof chordAppState !== 'undefined' ? chordAppState.userInfo : null)
+                || {});
+        const item = {
+            timestamp: now,
+            date: new Date(now).toLocaleDateString('zh-CN'),
+            kind: kind || 'test',
+            module: record && record.module ? record.module : '',
+            title: record && record.title ? record.title : '',
+            score: Number(record && record.score) || 0,
+            full: Number(record && record.full) || 0,
+            correct: Number(record && record.correct) || 0,
+            total: Number(record && record.total) || 0,
+            accuracy: record && record.accuracy !== undefined && record.accuracy !== null
+                ? Number(record.accuracy)
+                : null,
+            elapsed: Number(record && record.elapsed) || 0,
+            userName: String(ui.name || '').trim(),
+            school: String(ui.school || '').trim(),
+            majorClass: String(ui.majorClass || '').trim(),
+            meta: record && record.meta ? record.meta : null
+        };
+        if (item.accuracy === null) {
+            if (item.full > 0) item.accuracy = Math.round((item.score / item.full) * 1000) / 10;
+            else if (item.total > 0) item.accuracy = Math.round((item.correct / item.total) * 1000) / 10;
+            else item.accuracy = 0;
+        }
+        if (!Array.isArray(data.assessmentHistory)) data.assessmentHistory = [];
+        data.assessmentHistory.push(item);
+        if (data.assessmentHistory.length > 500) {
+            data.assessmentHistory = data.assessmentHistory.slice(-500);
+        }
+        this.saveData(data);
+        return item;
+    },
+
+    getAssessmentHistory() {
+        const data = this.init();
+        return Array.isArray(data.assessmentHistory) ? data.assessmentHistory.slice() : [];
     },
 
     // 增加经验值
@@ -12734,6 +12988,219 @@ const learningManager = {
 };
 
 // ==================== 学习报告页面功能 ====================
+
+const ASSESSMENT_MODULE_NAMES = {
+    single: '单音', interval: '音程', chord: '和弦', rhythm: '节奏', melody: '旋律',
+    exam: '综合考试', homework: '作业'
+};
+
+function recordAssessmentSafe(kind, record) {
+    try {
+        if (typeof learningManager !== 'undefined' && learningManager.recordAssessment) {
+            return learningManager.recordAssessment(kind, record);
+        }
+    } catch (e) {
+        console.warn('测评成绩记录失败', e);
+    }
+    return null;
+}
+
+function recordModuleTestAssessment(module, state, full, meta) {
+    if (!state || !state.totalQuestions) return;
+    const accuracy = state.totalQuestions > 0 ? (state.correct / state.totalQuestions) * 100 : 0;
+    recordAssessmentSafe('moduleTest', {
+        module: module,
+        title: (ASSESSMENT_MODULE_NAMES[module] || module) + '听辨测试',
+        score: Number(state.score) || 0,
+        full: Number(full) || 0,
+        correct: Number(state.correct) || 0,
+        total: Number(state.totalQuestions) || 0,
+        accuracy: Math.round(accuracy * 10) / 10,
+        elapsed: Number(state.elapsedTime) || 0,
+        userInfo: state.userInfo,
+        meta: meta || null
+    });
+}
+
+// ---------- 阶段性学习分析：模块测试 / 综合考试 / 作业 / 风云榜单 ----------
+function getAnalysisUser() {
+    let saved = null;
+    try { saved = (typeof getSavedUserInfo === 'function') ? getSavedUserInfo() : null; } catch (e) { }
+    if (saved && saved.name) return saved;
+    if (typeof chordAppState !== 'undefined' && chordAppState.userInfo) return chordAppState.userInfo;
+    return {};
+}
+
+function _sameAnalysisUser(record, user) {
+    if (!record) return false;
+    const name = String(user && user.name || '').trim();
+    if (!name) return false;
+    if (String(record.name || '').trim() !== name) return false;
+    const school = String(user.school || '').trim();
+    const recSchool = String(record.school || '').trim();
+    if (school && recSchool && recSchool !== '未填写' && recSchool !== school) return false;
+    return true;
+}
+
+function collectLeaderboardInsights() {
+    const user = getAnalysisUser();
+    const sources = [
+        { prefix: 'singlePitchLeaderboard_', module: 'single', name: '单音' },
+        { prefix: 'intervalLeaderboard_', module: 'interval', name: '音程' },
+        { prefix: 'chordLeaderboard_', module: 'chord', name: '和弦' },
+        { prefix: 'rhythm_leaderboard_', module: 'rhythm', name: '节奏' },
+        { key: 'melodyLeaderboard', module: 'melody', name: '旋律', exact: true },
+        { key: 'comprehensiveExamLeaderboard', module: 'exam', name: '综合考试', exact: true }
+    ];
+    const boards = [];
+    const byModule = {};
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (!key) continue;
+            const src = sources.find(s => s.exact ? key === s.key : key.indexOf(s.prefix) === 0);
+            if (!src) continue;
+            let records = [];
+            try { records = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { records = []; }
+            if (!Array.isArray(records) || !records.length) continue;
+            const myRows = [];
+            records.forEach((r, idx) => {
+                if (_sameAnalysisUser(r, user)) myRows.push({ record: r, rank: idx + 1 });
+            });
+            const best = myRows.slice().sort((a, b) => a.rank - b.rank)[0] || null;
+            const suffix = src.exact ? '' : key.slice(src.prefix.length);
+            const board = {
+                id: key,
+                module: src.module,
+                moduleName: src.name,
+                label: src.name + (suffix ? ' · ' + suffix.replace(/_/g, ' · ') : ''),
+                count: records.length,
+                myCount: myRows.length,
+                bestRank: best ? best.rank : 0,
+                bestScore: best ? best.record.score : 0,
+                top3Count: myRows.filter(x => x.rank <= 3).length,
+                top10Count: myRows.filter(x => x.rank <= 10).length,
+                top3Names: records.slice(0, 3).map(r => r.name).filter(Boolean)
+            };
+            boards.push(board);
+            if (!byModule[src.module]) {
+                byModule[src.module] = {
+                    module: src.module, moduleName: src.name, boards: 0, myCount: 0,
+                    bestRank: 0, top3Count: 0, top10Count: 0, bestScore: 0
+                };
+            }
+            const mod = byModule[src.module];
+            mod.boards++;
+            mod.myCount += board.myCount;
+            mod.top3Count += board.top3Count;
+            mod.top10Count += board.top10Count;
+            if (board.bestRank && (!mod.bestRank || board.bestRank < mod.bestRank)) mod.bestRank = board.bestRank;
+            if (Number(board.bestScore) > mod.bestScore) mod.bestScore = Number(board.bestScore);
+        }
+    } catch (e) {
+        console.warn('读取风云榜单失败', e);
+    }
+    const order = { single: 1, interval: 2, chord: 3, rhythm: 4, melody: 5, exam: 6 };
+    boards.sort((a, b) => (order[a.module] || 99) - (order[b.module] || 99) || a.label.localeCompare(b.label, 'zh-CN'));
+    const honors = {
+        boardCount: boards.length,
+        myBoardCount: boards.filter(b => b.myCount > 0).length,
+        top3Count: boards.reduce((s, b) => s + b.top3Count, 0),
+        top10Count: boards.reduce((s, b) => s + b.top10Count, 0),
+        bestRank: boards.filter(b => b.bestRank).reduce((m, b) => m ? Math.min(m, b.bestRank) : b.bestRank, 0)
+    };
+    return { boards, byModule, honors, user };
+}
+
+function _assessmentStats(list) {
+    const rows = (list || []).slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    if (!rows.length) {
+        return { count: 0, latest: null, best: null, avg: 0, weighted: 0, trend: 0 };
+    }
+    const avg = rows.reduce((s, r) => s + (Number(r.accuracy) || 0), 0) / rows.length;
+    const weightedFull = rows.reduce((s, r) => s + (Number(r.full) || 0), 0);
+    const weightedScore = rows.reduce((s, r) => {
+        const full = Number(r.full) || 0;
+        const acc = Number(r.accuracy) || 0;
+        return s + (full > 0 ? (acc / 100) * full : 0);
+    }, 0);
+    const best = rows.slice().sort((a, b) => (Number(b.accuracy) || 0) - (Number(a.accuracy) || 0))[0];
+    const recent = rows.slice(0, 3);
+    const previous = rows.slice(3, 6);
+    const avgOf = arr => arr.length ? arr.reduce((s, r) => s + (Number(r.accuracy) || 0), 0) / arr.length : 0;
+    const trend = previous.length ? Math.round((avgOf(recent) - avgOf(previous)) * 10) / 10 : 0;
+    return {
+        count: rows.length,
+        latest: rows[0],
+        best: best,
+        avg: Math.round(avg * 10) / 10,
+        weighted: weightedFull > 0 ? Math.round((weightedScore / weightedFull) * 1000) / 10 : Math.round(avg * 10) / 10,
+        trend: trend
+    };
+}
+
+function buildStageAnalysis() {
+    const report = learningManager.generateReport();
+    const user = getAnalysisUser();
+    const history = learningManager.getAssessmentHistory().filter(r => {
+        if (!user.name || !r.userName) return true;
+        const sameName = String(r.userName) === String(user.name);
+        const sameSchool = !user.school || !r.school || r.school === user.school;
+        return sameName && sameSchool;
+    });
+    const moduleTests = {};
+    ['single', 'interval', 'chord', 'rhythm', 'melody'].forEach(m => { moduleTests[m] = []; });
+    const exams = [];
+    const homework = [];
+    history.forEach(r => {
+        if (r.kind === 'moduleTest' && moduleTests[r.module]) moduleTests[r.module].push(r);
+        else if (r.kind === 'exam') exams.push(r);
+        else if (r.kind === 'homework') homework.push(r);
+    });
+    const moduleStats = {};
+    Object.keys(moduleTests).forEach(m => { moduleStats[m] = _assessmentStats(moduleTests[m]); });
+    const examStats = _assessmentStats(exams);
+    const homeworkStats = _assessmentStats(homework);
+    const allStats = _assessmentStats(history);
+    const leaderboard = collectLeaderboardInsights();
+
+    const practiceAccuracy = report.summary.overallAccuracy || 0;
+    const effectScore = allStats.count ? allStats.weighted : practiceAccuracy;
+    const typeNames = ASSESSMENT_MODULE_NAMES;
+    const practiceRows = Object.entries(report.accuracyByType || {})
+        .filter(([, v]) => v && v.total > 0)
+        .sort((a, b) => b[1].rate - a[1].rate);
+    const strongType = practiceRows[0] ? typeNames[practiceRows[0][0]] : '';
+    const weakType = practiceRows.length > 1 ? typeNames[practiceRows[practiceRows.length - 1][0]] : '';
+
+    let stageName = '基础·积累阶段';
+    if (effectScore >= 90 && (leaderboard.honors.top3Count > 0 || allStats.avg >= 90)) stageName = '卓越·领跑阶段';
+    else if (effectScore >= 80) stageName = '优秀·进阶阶段';
+    else if (effectScore >= 65) stageName = '稳定·提升阶段';
+
+    const situation = [
+        `累计学习 ${report.summary.totalStudyDays} 天、练习 ${report.summary.totalQuestions} 题`,
+        history.length ? `完成 ${history.length} 次完整测评` : '暂无完整测评记录',
+        leaderboard.honors.myBoardCount ? `在 ${leaderboard.honors.myBoardCount} 个风云榜上榜` : '风云榜暂未上榜'
+    ].join('；') + '。';
+
+    const trendText = allStats.trend > 0 ? `较前期提升 ${allStats.trend}%` : (allStats.trend < 0 ? `较前期回落 ${Math.abs(allStats.trend)}%` : '近期基本稳定');
+    const effect = `练习正确率 ${practiceAccuracy}%` +
+        (allStats.count ? `，测评平均 ${allStats.avg}%（${trendText}）` : '，完成一次模块测试 / 综合考试 / 作业后生成测评均值') +
+        (strongType ? `；优势：${strongType}` : '') +
+        (weakType ? `；需加强：${weakType}` : '') + '。';
+
+    const honors = `风云榜上榜 ${leaderboard.honors.myBoardCount} 项，前三 ${leaderboard.honors.top3Count} 次，前十 ${leaderboard.honors.top10Count} 次` +
+        (leaderboard.honors.bestRank ? `，最佳名次第 ${leaderboard.honors.bestRank} 名` : '') +
+        (homeworkStats.count ? `；作业 ${homeworkStats.count} 次，平均 ${homeworkStats.avg}%` : '') + '。';
+
+    return {
+        report, history, moduleStats, examStats, homeworkStats, allStats,
+        leaderboard, practiceAccuracy, effectScore, stageName,
+        situation, effect, honors,
+        typeNames, moduleTests
+    };
+}
 
 // 显示学习报告
 function showLearningReport() {
@@ -13219,7 +13686,120 @@ function updateLearningStatus() {
     if (streakEl) streakEl.textContent = calculateStudyStreak(data) + '天';
 }
 
-// 显示学习路径推荐弹窗（含完整学习报告）
+// 测评成绩概览 HTML
+function _analysisEscape(v) {
+    return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function _assessmentAccuracyClass(acc) {
+    return acc >= 85 ? 'good' : acc >= 60 ? 'mid' : 'low';
+}
+
+function _assessmentLine(stats, leaderboardFallback) {
+    if (stats.count && stats.latest) {
+        const latest = stats.latest;
+        const score = latest.full > 0 ? `${latest.score}/${latest.full}` : `${latest.score}`;
+        return `最近 ${score}（${latest.accuracy}%），最佳 ${stats.best ? stats.best.accuracy : 0}%，均分 ${stats.avg}%`;
+    }
+    if (leaderboardFallback && leaderboardFallback.myCount) {
+        return `榜单最佳 ${leaderboardFallback.bestScore} 分（第 ${leaderboardFallback.bestRank} 名），已上榜 ${leaderboardFallback.myCount} 次`;
+    }
+    return '暂无成绩，完成一次测试后自动生成';
+}
+
+function renderStageAnalysisHTML(analysis) {
+    return `<div class="report-section-block assessment-stage-block">
+        <h4>🧭 阶段性水平</h4>
+        <div class="assessment-stage-head">
+            <span class="assessment-stage-name">${analysis.stageName}</span>
+            <span class="assessment-stage-score">综合达成度 <b>${analysis.effectScore}%</b></span>
+        </div>
+        <div class="assessment-stage-grid">
+            <div class="assessment-stage-card">
+                <div class="assessment-stage-label">📚 学习情况</div>
+                <p>${analysis.situation}</p>
+            </div>
+            <div class="assessment-stage-card">
+                <div class="assessment-stage-label">📈 学习效果</div>
+                <p>${analysis.effect}</p>
+            </div>
+            <div class="assessment-stage-card">
+                <div class="assessment-stage-label">🏆 荣誉情况</div>
+                <p>${analysis.honors}</p>
+            </div>
+        </div>
+    </div>`;
+}
+
+function renderAssessmentOverviewHTML(analysis) {
+    const modules = ['single', 'interval', 'chord', 'rhythm', 'melody'];
+    let rows = '';
+    modules.forEach(m => {
+        const st = analysis.moduleStats[m] || _assessmentStats([]);
+        const lb = analysis.leaderboard.byModule[m];
+        rows += `<div class="assessment-row">
+            <span class="assessment-name">${analysis.typeNames[m]}</span>
+            <span class="assessment-main">${_assessmentLine(st, lb)}</span>
+            <span class="assessment-count">${st.count} 次</span>
+        </div>`;
+    });
+    let html = `<div class="report-section-block"><h4>📝 各版块测试成绩</h4><div class="assessment-list">${rows}</div>`;
+    html += `<div class="assessment-subtitle">🎓 综合考试</div><div class="assessment-list">
+        <div class="assessment-row"><span class="assessment-name">综合考试</span>
+        <span class="assessment-main">${_assessmentLine(analysis.examStats, analysis.leaderboard.byModule.exam)}</span>
+        <span class="assessment-count">${analysis.examStats.count} 次</span></div>
+    </div>`;
+    html += `<div class="assessment-subtitle">📚 作业成绩</div><div class="assessment-list">
+        <div class="assessment-row"><span class="assessment-name">全部作业</span>
+        <span class="assessment-main">${_assessmentLine(analysis.homeworkStats, null)}</span>
+        <span class="assessment-count">${analysis.homeworkStats.count} 次</span></div>`;
+    const recentHomework = analysis.history.filter(r => r.kind === 'homework')
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, 4);
+    recentHomework.forEach(r => {
+        html += `<div class="assessment-row assessment-row-minor">
+            <span class="assessment-name">${_analysisEscape(r.title || '作业')}</span>
+            <span class="assessment-main">${r.score}/${r.full}（${r.accuracy}%）</span>
+            <span class="assessment-count">${_analysisEscape(r.date || '')}</span>
+        </div>`;
+    });
+    html += '</div></div>';
+    return html;
+}
+
+function renderLeaderboardHonorsHTML(analysis) {
+    const lb = analysis.leaderboard;
+    let html = `<div class="report-section-block"><h4>🏆 风云榜单荣誉</h4>`;
+    html += `<div class="honor-summary">
+        <span class="honor-chip">上榜 ${lb.honors.myBoardCount}/${lb.honors.boardCount} 项</span>
+        <span class="honor-chip gold">前三 ${lb.honors.top3Count} 次</span>
+        <span class="honor-chip">前十 ${lb.honors.top10Count} 次</span>
+        ${lb.honors.bestRank ? `<span class="honor-chip best">最佳第 ${lb.honors.bestRank} 名</span>` : ''}
+    </div>`;
+    const boards = lb.boards.slice().sort((a, b) => {
+        if (a.myCount !== b.myCount) return b.myCount - a.myCount;
+        return (a.bestRank || 999) - (b.bestRank || 999);
+    }).slice(0, 8);
+    if (!boards.length) {
+        html += '<p class="empty-hint-text">暂无风云榜数据；完成模块测试后会自动进入对应榜单。</p>';
+    } else {
+        html += '<div class="assessment-list">';
+        boards.forEach(b => {
+            const rankText = b.myCount ? `我的最佳：第 ${b.bestRank} 名（${b.bestScore} 分）` : '暂未上榜';
+            html += `<div class="assessment-row">
+                <span class="assessment-name">${_analysisEscape(b.label)}</span>
+                <span class="assessment-main">${rankText}${b.top3Names.length ? ' · 榜首 ' + _analysisEscape(b.top3Names[0]) : ''}</span>
+                <span class="assessment-count">${b.myCount}/${b.count}</span>
+            </div>`;
+        });
+        html += '</div>';
+    }
+    html += '</div>';
+    return html;
+}
+
+
 function showLearningPathModal() {
     const data = learningManager.init();
     const report = learningManager.generateReport();
@@ -13227,6 +13807,7 @@ function showLearningPathModal() {
     if (!container) return;
 
     const typeNames = { single: '单音', interval: '音程', chord: '和弦', rhythm: '节奏', melody: '旋律' };
+    const analysis = buildStageAnalysis();
     let html = '';
 
     // ========== 1. 学习数据摘要 ==========
@@ -13251,6 +13832,11 @@ function showLearningPathModal() {
         </div>
     `;
     html += '</div>';
+
+    // ========== 1.5 阶段性水平 & 完整测评成绩 ==========
+    html += renderStageAnalysisHTML(analysis);
+    html += renderAssessmentOverviewHTML(analysis);
+    html += renderLeaderboardHonorsHTML(analysis);
 
     // ========== 2. 各模块表现 ==========
     html += '<div class="report-section-block"><h4>📊 各模块表现</h4>';
@@ -16468,7 +17054,7 @@ function renderExamStaffVexflow(qIdx) {
     }
 }
 
-function _overlayExamMeasureClicks(container, measureRects, selectedMeasure) {
+function _overlayExamMeasureClicks(container, measureRects, selectedMeasure, selectedBeat, beatsPerMeasure) {
     const svg = container.querySelector('svg');
     if (!svg) return;
     let layer = svg.querySelector('.exam-measure-layer');
@@ -16479,6 +17065,7 @@ function _overlayExamMeasureClicks(container, measureRects, selectedMeasure) {
     } else {
         layer.innerHTML = '';
     }
+    const bpb = Number(beatsPerMeasure) || 0;
     measureRects.forEach((r, m) => {
         const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
         rect.setAttribute('x', r.x);
@@ -16503,6 +17090,39 @@ function _overlayExamMeasureClicks(container, measureRects, selectedMeasure) {
         num.setAttribute('font-weight', '600');
         num.textContent = (m + 1);
         layer.appendChild(num);
+    });
+    if (bpb <= 0) return;
+    // 节奏/旋律：按拍点击定位 + 虚线光标
+    measureRects.forEach((r, m) => {
+        const noteStart = r.noteStart != null ? r.noteStart : r.x + 45;
+        const noteEnd = r.noteEnd != null ? r.noteEnd : r.x + r.width - 10;
+        const beatW = (noteEnd - noteStart) / bpb;
+        for (let b = 0; b < bpb; b++) {
+            const hit = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            hit.setAttribute('class', 'exam-beat-hit');
+            hit.setAttribute('x', String(noteStart + b * beatW));
+            hit.setAttribute('y', String(r.y));
+            hit.setAttribute('width', String(beatW));
+            hit.setAttribute('height', String(r.height));
+            hit.setAttribute('fill', 'transparent');
+            hit.setAttribute('cursor', 'pointer');
+            hit.addEventListener('click', () => selectExamBeat(m, b));
+            layer.appendChild(hit);
+        }
+        if (m === selectedMeasure && selectedBeat >= 0) {
+            const cb = Math.max(0, Math.min(bpb, selectedBeat));
+            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            const x = noteStart + cb * beatW;
+            line.setAttribute('x1', String(x));
+            line.setAttribute('y1', String(r.y + 4));
+            line.setAttribute('x2', String(x));
+            line.setAttribute('y2', String(r.y + r.height - 4));
+            line.setAttribute('stroke', '#ff9800');
+            line.setAttribute('stroke-width', '2');
+            line.setAttribute('stroke-dasharray', '5,4');
+            line.setAttribute('pointer-events', 'none');
+            layer.appendChild(line);
+        }
     });
 }
 
@@ -16579,6 +17199,13 @@ function renderExamRhythmVexflow(qIdx) {
     const beatsPerMeasure = parseInt(timeSig.split('/')[0]) || 2;
     const measureCount = q.count;
 
+    if (examState.selectedMeasure < 0) {
+        examState.selectedMeasure = 0;
+        examState.selectedBeat = 0;
+    } else if (examState.selectedBeat < 0) {
+        examState.selectedBeat = 0;
+    }
+
     const measures = (ans.bars || []).map(bar => {
         const descriptors = [];
         (bar || []).forEach(pattern => {
@@ -16591,7 +17218,7 @@ function renderExamRhythmVexflow(qIdx) {
 
     const widths = [];
     for (let i = 0; i < measureCount; i++) {
-        const beats = (measures[i] || []).reduce((s, d) => s + (d.beats || 0), 0) || beatsPerMeasure;
+        const beats = beatsPerMeasure;
         const extraFirst = i === 0 ? 120 : 0;
         widths.push(Math.max(90, 40 + extraFirst + beats * 55));
     }
@@ -16619,7 +17246,11 @@ function renderExamRhythmVexflow(qIdx) {
 
         const measureNotes = measures[i] || [];
         if (measureNotes.length) {
-            const built = buildVexRhythmNotes(measureNotes);
+            const usedBeats = measureNotes.reduce((s, d) => s + (d.beats || 0), 0);
+            const padded = usedBeats < beatsPerMeasure - 0.001
+                ? measureNotes.concat(ghostDescriptorsForBeats(beatsPerMeasure - usedBeats))
+                : measureNotes;
+            const built = buildVexRhythmNotes(padded);
             if (built.notes.length) {
                 const voice = new VF.Voice({ num_beats: built.totalBeats, beat_value: 4 });
                 voice.addTickables(built.notes);
@@ -16631,11 +17262,14 @@ function renderExamRhythmVexflow(qIdx) {
             }
         }
 
-        measureRects.push({ x: stave.getX(), y: 0, width: stave.getWidth(), height: 110 });
+        measureRects.push({
+            x: stave.getX(), y: 0, width: stave.getWidth(), height: 110,
+            noteStart: stave.getNoteStartX(), noteEnd: stave.getNoteEndX()
+        });
         x += widths[i];
     }
 
-    _overlayExamMeasureClicks(el, measureRects, examState.selectedMeasure);
+    _overlayExamMeasureClicks(el, measureRects, examState.selectedMeasure, examState.selectedBeat, beatsPerMeasure);
 }
 
 function renderExamMelodyVexflow(qIdx) {
@@ -16649,6 +17283,13 @@ function renderExamMelodyVexflow(qIdx) {
     const beatsPerMeasure = parseInt(timeSig.split('/')[0]) || 4;
     const beatValue = parseInt(timeSig.split('/')[1]) || 4;
 
+    if (examState.selectedMeasure < 0) {
+        examState.selectedMeasure = 0;
+        examState.selectedBeat = 0;
+    } else if (examState.selectedBeat < 0) {
+        examState.selectedBeat = 0;
+    }
+
     const measures = (ans.bars || []).map(bar => bar || []);
     const vexKey = keyToVexKeySignature(key);
     const keySigCount = (() => {
@@ -16658,10 +17299,7 @@ function renderExamMelodyVexflow(qIdx) {
     })();
 
     const measuresPerLine = 4;
-    const baseWidths = measures.map(m => {
-        const beats = m.reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || 0), 0) || beatsPerMeasure;
-        return Math.max(80, 30 + beats * 50);
-    });
+    const baseWidths = measures.map(() => Math.max(80, 30 + beatsPerMeasure * 50));
 
     const lines = [];
     for (let i = 0; i < measures.length; i += measuresPerLine) {
@@ -16709,7 +17347,11 @@ function renderExamMelodyVexflow(qIdx) {
             stave.setContext(ctx).draw();
 
             if (m.length) {
-                const built = buildMelodyVexNotes(m, key);
+                const usedBeats = m.reduce((s, n) => s + getNoteBeatsForDuration(n.duration, n.dots || 0), 0);
+                const padded = usedBeats < beatsPerMeasure - 0.001
+                    ? m.concat(ghostDescriptorsForBeats(beatsPerMeasure - usedBeats))
+                    : m;
+                const built = buildMelodyVexNotes(padded, key);
                 if (built.notes.length) {
                     const voice = new VF.Voice({ num_beats: built.totalBeats, beat_value: beatValue });
                     voice.addTickables(built.notes);
@@ -16721,12 +17363,15 @@ function renderExamMelodyVexflow(qIdx) {
                 }
             }
 
-            measureRects.push({ x: stave.getX(), y: lineY - 20, width: stave.getWidth(), height: 80 });
+            measureRects.push({
+                x: stave.getX(), y: lineY - 20, width: stave.getWidth(), height: 80,
+                noteStart: stave.getNoteStartX(), noteEnd: stave.getNoteEndX()
+            });
             x += baseWidths[mi] + extra;
         });
     });
 
-    _overlayExamMeasureClicks(el, measureRects, examState.selectedMeasure);
+    _overlayExamMeasureClicks(el, measureRects, examState.selectedMeasure, examState.selectedBeat, beatsPerMeasure);
 }
 
 // --- SVG五线谱渲染 ---
@@ -17663,6 +18308,16 @@ function setExamTimeSig(qIdx, ts) {
 }
 
 // --- 选中与输入 ---
+function selectExamBeat(m, beat) {
+    const qIdx = examState.currentQuestion;
+    const q = getExamQuestionAt(qIdx);
+    if (!q || (q.type !== 'rhythm' && q.type !== 'melody')) return;
+    examState.selectedMeasure = m;
+    examState.selectedBeat = Math.max(0, Math.round(Number(beat) || 0));
+    renderExamStaffSVG(qIdx);
+    renderExamInputArea(qIdx);
+}
+
 function selectExamMeasure(m) {
     const qIdx = examState.currentQuestion;
     const q = getExamQuestionAt(qIdx);
@@ -17756,17 +18411,21 @@ function handleExamRhythmInput(pattern) {
     const beatIdx = examState.selectedBeat >= 0 ? examState.selectedBeat : bar.length;
     const remaining = bpb - beatIdx;
     if (isTwoBeat && remaining < 2) {
-        // Not enough space - wrap to next measure or start fresh
+        // Not enough space - wrap to next measure, but keep later beats intact
         const next = (m + 1) % bars.length;
         examState.selectedMeasure = next;
         examState.selectedBeat = 0;
-        // Clear that bar and fill
-        bars[next] = [pattern];
-        examState.selectedBeat = 2;
-        if (examState.selectedBeat >= bpb) {
-            const nn = (examState.selectedMeasure + 1) % bars.length;
-            examState.selectedMeasure = nn;
-            examState.selectedBeat = 0;
+        const nextBar = bars[next] || [];
+        while (nextBar.length < bpb) nextBar.push('');
+        nextBar[0] = pattern;
+        if (bpb > 1) nextBar[1] = '';
+        bars[next] = nextBar;
+        // find next free beat after the inserted two beats
+        let nb = 2;
+        while (nb < bpb && nextBar[nb]) nb++;
+        examState.selectedBeat = nb >= bpb ? 0 : nb;
+        if (nb >= bpb) {
+            examState.selectedMeasure = (next + 1) % bars.length;
         }
         renderExamStaffSVG(qIdx);
         return;
@@ -17966,6 +18625,19 @@ function submitExamAnswers() {
     document.getElementById('exam-result-section').style.display = 'block';
     showExamResults(breakdown, totalScore);
     updateExamLeaderboard();
+    const examFull = breakdown.reduce((s, b) => s + (Number(b.total) || 0), 0);
+    recordAssessmentSafe('exam', {
+        module: 'exam',
+        title: '综合考试',
+        score: totalScore,
+        full: examFull,
+        correct: 0,
+        total: breakdown.length,
+        accuracy: examFull > 0 ? Math.round((totalScore / examFull) * 1000) / 10 : 0,
+        elapsed: examState.testStartTime ? Math.floor((examState.testEndTime - examState.testStartTime) / 1000) : 0,
+        userInfo: chordAppState.userInfo,
+        meta: { questionCount: breakdown.length }
+    });
 
     // 综合考试按得分率分层奖励经验（至少5道题，防止刷经验）
     if (breakdown.length >= 5) {

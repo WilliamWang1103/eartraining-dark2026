@@ -2626,6 +2626,164 @@ body {
     color: #aaa;
 }
 
+/* 阶段性学习分析（AI 学习助手） */
+.assessment-stage-block {
+    border: 1px solid rgba(77, 182, 172, 0.3);
+    background: linear-gradient(135deg, rgba(30, 70, 90, 0.55), rgba(20, 45, 65, 0.45));
+}
+
+.assessment-stage-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+}
+
+.assessment-stage-name {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #ffd966;
+}
+
+.assessment-stage-score {
+    font-size: 0.85rem;
+    color: rgba(200, 220, 230, 0.8);
+}
+
+.assessment-stage-score b {
+    color: #80cbc4;
+    font-size: 1.05rem;
+}
+
+.assessment-stage-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.assessment-stage-card {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(128, 203, 196, 0.2);
+    border-radius: 10px;
+    padding: 12px;
+}
+
+.assessment-stage-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #80cbc4;
+    margin-bottom: 7px;
+}
+
+.assessment-stage-card p {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.65;
+    color: rgba(230, 240, 245, 0.82);
+}
+
+.assessment-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.assessment-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.045);
+    font-size: 0.8rem;
+}
+
+.assessment-row-minor {
+    opacity: 0.82;
+    background: rgba(255, 255, 255, 0.025);
+}
+
+.assessment-name {
+    flex: 0 0 100px;
+    color: #fff;
+    font-weight: 600;
+}
+
+.assessment-main {
+    flex: 1;
+    color: rgba(220, 235, 240, 0.8);
+    line-height: 1.5;
+}
+
+.assessment-count {
+    flex: 0 0 auto;
+    color: #ffd966;
+    font-size: 0.72rem;
+    text-align: right;
+}
+
+.assessment-subtitle {
+    margin: 14px 0 8px;
+    font-size: 0.86rem;
+    color: #80cbc4;
+    font-weight: 600;
+}
+
+.honor-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-bottom: 12px;
+}
+
+.honor-chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(128, 203, 196, 0.14);
+    border: 1px solid rgba(128, 203, 196, 0.28);
+    color: #b2dfdb;
+    font-size: 0.74rem;
+}
+
+.honor-chip.gold {
+    background: rgba(255, 217, 102, 0.12);
+    border-color: rgba(255, 217, 102, 0.35);
+    color: #ffd966;
+}
+
+.honor-chip.best {
+    background: rgba(255, 179, 71, 0.12);
+    border-color: rgba(255, 179, 71, 0.35);
+    color: #ffb347;
+}
+
+@media (max-width: 768px) {
+    .assessment-stage-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .assessment-row {
+        align-items: flex-start;
+        flex-wrap: wrap;
+    }
+
+    .assessment-name {
+        flex-basis: 78px;
+    }
+
+    .assessment-main {
+        flex-basis: calc(100% - 88px);
+    }
+
+    .assessment-count {
+        flex-basis: 100%;
+        text-align: left;
+        padding-left: 88px;
+    }
+}
+
 /* 薄弱环节标签 */
 .weak-area-group {
     margin-bottom: 12px;

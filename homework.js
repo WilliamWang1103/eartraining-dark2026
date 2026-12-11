@@ -132,6 +132,7 @@
         melodyDot: false,         // 快速记写：附点开关
         melodyTriplet: false,     // 快速记写：三连音开关（每音 1/3 拍）
         melodyRestMode: false,    // 快速记写：休止开关
+        melodyCursor: {},         // qid -> 当前定位的拍（用于五线谱光标/定点修改）
         rhythmCursor: {},          // qid -> {bar, beat}
         rhythmBars: {},            // qid -> [[{id, pattern, beat}]]
         rhythmSeq: {},             // qid -> [insertionId]
@@ -226,7 +227,32 @@
         const school = getSchool();
         const cls = currentClass();
         if (!school || !cls) return '';
-        return school + '|' + cls;
+        return normalizeBankContextKey(school + '|' + cls);
+    }
+
+    // 题库共享规则：
+    //   每年级「音乐学1/2/3班」→ 该年级「音乐学班」
+    //   「音乐学卓越班」→ 独立题库
+    //   「音乐表演班」→ 该年级「音乐表演班」共享
+    function normalizeClassName(cls) {
+        const s = String(cls || '').trim();
+        if (!s) return '';
+        const gradeMatch = s.match(/(20\d{2})\s*级/);
+        const grade = gradeMatch ? gradeMatch[1] + '级' : '';
+        if (/音乐学\s*卓越/.test(s)) return grade + '音乐学卓越班';
+        if (/音乐学\s*[1-3]\s*班/.test(s) || /音乐学\s*班/.test(s)) return grade + '音乐学班';
+        if (/音乐表演/.test(s)) return grade + '音乐表演班';
+        return s;
+    }
+
+    function normalizeBankContextKey(ctx) {
+        const s = String(ctx || '').trim();
+        if (!s) return '';
+        const i = s.indexOf('|');
+        if (i < 0) return normalizeClassName(s);
+        const school = s.slice(0, i).trim();
+        const cls = s.slice(i + 1).trim();
+        return school + '|' + normalizeClassName(cls);
     }
 
     function qidOf(aid, key) { return aid + '::' + key; }
@@ -258,6 +284,7 @@
         delete state.rhythmBars[qid];
         delete state.rhythmSeq[qid];
         delete state.rhythmCursor[qid];
+        delete state.melodyCursor[qid];
     }
 
     function ensureAnswerState(qid, def, parsed) {
@@ -308,14 +335,43 @@
     }
 
     /* ---------------- 题库存储（按班级隔离） ---------------- */
+    function migrateBankContexts(bank) {
+        if (!bank || !bank.contexts || typeof bank.contexts !== 'object') return false;
+        let changed = false;
+        const next = {};
+        Object.keys(bank.contexts).forEach(oldKey => {
+            const src = bank.contexts[oldKey] || {};
+            const targetKey = normalizeBankContextKey(oldKey);
+            if (targetKey !== oldKey) changed = true;
+            if (!next[targetKey]) next[targetKey] = { questions: {}, updatedAt: 0 };
+            const target = next[targetKey];
+            const srcQuestions = src.questions && typeof src.questions === 'object' ? src.questions : {};
+            Object.keys(srcQuestions).forEach(qid => {
+                const rec = srcQuestions[qid];
+                const old = target.questions[qid];
+                if (!old || (rec && (rec.updatedAt || 0) >= (old.updatedAt || 0))) {
+                    target.questions[qid] = rec;
+                }
+            });
+            target.updatedAt = Math.max(target.updatedAt || 0, src.updatedAt || 0);
+        });
+        if (changed) {
+            bank.contexts = next;
+            try { writeJSON(BANK_KEY, bank); } catch (e) { /* 存储空间不足时仅使用内存迁移结果 */ }
+        }
+        return changed;
+    }
+
     function readBank() {
         const b = readJSON(BANK_KEY, null);
         if (!b || typeof b !== 'object') return { contexts: {} };
         if (!b.contexts || typeof b.contexts !== 'object') b.contexts = {};
+        migrateBankContexts(b);
         return b;
     }
 
     function getContextBank(ctx, create) {
+        ctx = normalizeBankContextKey(ctx);
         if (!ctx) return null;
         const bank = readBank();
         if (!bank.contexts[ctx]) {
@@ -377,6 +433,7 @@
         let count = 0;
 
         function mergeQuestions(ctx, questions, meta) {
+            ctx = normalizeBankContextKey(ctx);
             if (!ctx || !questions || typeof questions !== 'object') return;
             if (!bank.contexts[ctx]) bank.contexts[ctx] = { questions: {}, updatedAt: 0 };
             const target = bank.contexts[ctx];
@@ -735,10 +792,10 @@
                 + '<button class="btn" onclick="HomeworkApp.exportAll()">导出全部班级（站点包）</button>'
                 + '<button class="btn" onclick="HomeworkApp.importBankFile()">导入作业包</button>'
                 + '</div>'
-                + '<p class="hw-note">教师上传的谱例只对「当前编辑班级」生效；切换班级后可分别给不同年级 / 班级布置不同作业。学生端不显示任何编辑按钮。</p>';
+                + '<p class="hw-note">教师上传的谱例只对「当前编辑班级」生效；切换班级后可分别给不同年级 / 班级布置不同作业。学生端不显示任何编辑按钮。<br>题库共享：同年级音乐学1/2/3班共用「音乐学班」题库；音乐学卓越班独立；音乐表演班共用「音乐表演班」题库。</p>';
         } else {
             html += '<p class="hw-note">' + (ctx
-                ? '作业按「学校 + 年级班级」区分，不同班级的作业互不通用。'
+                ? '作业按「学校 + 年级班级」区分；同年级音乐学1/2/3班共享音乐学班题库，音乐学卓越班独立，音乐表演班共享音乐表演班题库。'
                 : '请先在首页填写并保存学校、专业班级与姓名，再进入作业。') + '</p>';
         }
 
@@ -801,6 +858,7 @@
         state.timeSigAnswers = {};
         state.rhythmCursor = {};
         state.rhythmBars = {};
+        state.melodyCursor = {};
         state.rhythmSeq = {};
         state.playCounts = {};
         state.metronomeQid = null;
@@ -1170,6 +1228,9 @@
                 + (isTeacher() ? '，请点击上方「上传 / 替换 MusicXML」' : '，请联系任课教师上传') + '</div>';
             return;
         }
+        // 节奏/旋律借用听辨模块的 VexFlow 渲染（符杠、三连音、按小节排版）
+        if (def.input === 'rhythm' && renderRhythmAnswerStaff(def, parsed)) return;
+        if (def.input === 'melody' && renderMelodyAnswerStaff(def, parsed)) return;
         const o = blankStaffOptions(def, currentQid());
         const src = buildStudentStaffParsed(def, parsed);
         try {
@@ -1202,6 +1263,308 @@
             vex: 'b/4',
             staff: 1
         };
+    }
+
+    function studentDurationInfo(beats) {
+        const b = Number(beats) || 0;
+        if (Math.abs(b - 1 / 3) < 0.02) return { duration: 'triplet', dots: 0 };
+        if (b >= 3.75) return { duration: 'w', dots: 0 };
+        if (b >= 2.75) return { duration: 'h', dots: 1 };
+        if (b >= 1.75) return { duration: 'h', dots: 0 };
+        if (b >= 1.25) return { duration: 'q', dots: 1 };
+        if (b >= 0.9) return { duration: 'q', dots: 0 };
+        if (b >= 0.65) return { duration: '8', dots: 1 };
+        if (b >= 0.4) return { duration: '8', dots: 0 };
+        return { duration: '16', dots: 0 };
+    }
+
+    function studentGhostDescriptors(beats) {
+        let left = Number(beats) || 0;
+        const out = [];
+        const units = [
+            { beats: 4, duration: 'w', dots: 0 },
+            { beats: 3, duration: 'h', dots: 1 },
+            { beats: 2, duration: 'h', dots: 0 },
+            { beats: 1.5, duration: 'q', dots: 1 },
+            { beats: 1, duration: 'q', dots: 0 },
+            { beats: 0.75, duration: '8', dots: 1 },
+            { beats: 0.5, duration: '8', dots: 0 },
+            { beats: 0.25, duration: '16', dots: 0 }
+        ];
+        while (left > 1e-6) {
+            const u = units.find(x => x.beats <= left + 1e-6);
+            if (!u) break;
+            out.push({ duration: u.duration, dots: u.dots, beats: u.beats, rest: true, ghost: true, breakBeam: true });
+            left -= u.beats;
+        }
+        if (left > 1e-6) {
+            out.push({ duration: '16', dots: 0, beats: left, rest: true, ghost: true, breakBeam: true });
+        }
+        return out;
+    }
+
+    function studentRhythmDescriptors(barEntries, bpb) {
+        const out = [];
+        let cursor = 0;
+        (barEntries || []).slice().sort((a, b) => a.beat - b.beat).forEach(entry => {
+            const entryBeat = Number(entry.beat) || 0;
+            const gap = entryBeat - cursor;
+            if (gap > 0.01) {
+                out.push(...studentGhostDescriptors(gap));
+                cursor = entryBeat;
+            }
+            let entryBeats = 0;
+            const descStart = out.length;
+            const map = getRhythmMap(entry.pattern) || [];
+            map.forEach(ev => {
+                const info = studentDurationInfo(ev.beats || 0);
+                out.push({
+                    duration: info.duration,
+                    dots: info.dots,
+                    beats: ev.beats || 0,
+                    rest: !!ev.rest
+                });
+                entryBeats += ev.beats || 0;
+            });
+            // 与节奏听辨模块一致：每个节奏型末尾断开符杠
+            if (out.length > descStart) out[out.length - 1].breakBeam = true;
+            cursor = Math.max(cursor, entryBeat + entryBeats);
+        });
+        if (bpb && cursor < bpb - 0.01) out.push(...studentGhostDescriptors(bpb - cursor));
+        return out;
+    }
+
+    function studentMelodyNoteForVex(n) {
+        const info = studentDurationInfo(n.durBeats);
+        if (n.rest) return { pitch: 'rest', duration: info.duration, dots: info.dots, rest: true };
+        return { pitch: MC.midiName(n.midi), duration: info.duration, dots: info.dots, rest: false };
+    }
+
+    // 调号 spec -> VexFlow 调号名（按 fifths 取，大小调共用同一调号）
+    const VEX_KEY_BY_FIFTHS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
+    function vexKeyForSpec(spec, fallbackFifths) {
+        for (let f = -7; f <= 7; f++) {
+            if (MC.keyInfo(f, 'major').spec === spec || MC.keyInfo(f, 'minor').spec === spec) {
+                return VEX_KEY_BY_FIFTHS[f + 7];
+            }
+        }
+        const f = Math.max(-7, Math.min(7, Number(fallbackFifths) || 0));
+        return VEX_KEY_BY_FIFTHS[f + 7];
+    }
+
+    // 在 VexFlow SVG 上加虚线光标与按拍的点击热区
+    function addHomeworkStaffCursor(el, geoms, bpb, cursorBar, cursorBeat, onPick) {
+        const svg = el.querySelector('svg');
+        if (!svg || !geoms.length) return;
+        const NS = 'http://www.w3.org/2000/svg';
+        geoms.forEach(g => {
+            const beatW = (g.noteEnd - g.noteStart) / Math.max(1, bpb);
+            for (let b = 0; b < bpb; b++) {
+                const rect = document.createElementNS(NS, 'rect');
+                rect.setAttribute('x', String(g.noteStart + b * beatW));
+                rect.setAttribute('y', String(g.top));
+                rect.setAttribute('width', String(beatW));
+                rect.setAttribute('height', String(g.height));
+                rect.setAttribute('fill', 'transparent');
+                rect.setAttribute('cursor', 'pointer');
+                rect.addEventListener('click', function () { onPick(g.bar, b); });
+                svg.appendChild(rect);
+            }
+            if (g.bar === cursorBar) {
+                const cb = Math.max(0, Math.min(bpb, Number(cursorBeat) || 0));
+                const line = document.createElementNS(NS, 'line');
+                const x = g.noteStart + cb * beatW;
+                line.setAttribute('x1', String(x));
+                line.setAttribute('y1', String(g.top + 4));
+                line.setAttribute('x2', String(x));
+                line.setAttribute('y2', String(g.top + g.height - 4));
+                line.setAttribute('stroke', '#ff9800');
+                line.setAttribute('stroke-width', '2');
+                line.setAttribute('stroke-dasharray', '5,4');
+                line.setAttribute('pointer-events', 'none');
+                svg.appendChild(line);
+            }
+        });
+    }
+
+    // 节奏答题区：借用节奏听辨模块的 buildVexRhythmNotes（符尾相连、三连音、小节线）
+    function renderRhythmAnswerStaff(def, parsed) {
+        const el = $('hw-staff');
+        if (!el) return false;
+        if (typeof Vex === 'undefined' || !Vex.Flow || typeof buildVexRhythmNotes !== 'function') return false;
+        const VF = Vex.Flow;
+        const qid = currentQid();
+        const ts = selectedTimeSig(qid) || def.timeSig || parsed.timeSig || '2/4';
+        const bpb = parseInt(String(ts).split('/')[0], 10) || 2;
+        const bars = state.rhythmBars[qid] || [];
+        const descriptors = [];
+        for (let i = 0; i < def.barCount; i++) descriptors.push(studentRhythmDescriptors(bars[i], bpb));
+
+        const widths = descriptors.map((desc, i) => {
+            const beats = desc.reduce((s, d) => s + (d.beats || 0), 0) || bpb;
+            const extraFirst = i === 0 ? 120 : 0;
+            return Math.max(90, 40 + extraFirst + beats * 55);
+        });
+        const totalWidth = widths.reduce((s, w) => s + w, 0) + 40;
+        const baseWidth = el.clientWidth > 0 ? el.clientWidth : 700;
+        const width = Math.max(baseWidth - 24, totalWidth);
+        const height = 110;
+
+        el.innerHTML = '';
+        const renderer = new VF.Renderer(el, VF.Renderer.Backends.SVG);
+        renderer.resize(width, height);
+        const ctx = renderer.getContext();
+        const geoms = [];
+        let x = 10;
+        for (let i = 0; i < def.barCount; i++) {
+            const stave = new VF.Stave(x, 15, widths[i]);
+            if (i === 0) {
+                stave.addClef('treble').addTimeSignature(ts);
+                stave.setBegBarType(VF.Barline.type.SINGLE);
+            } else {
+                stave.setBegBarType(VF.Barline.type.NONE);
+            }
+            stave.setEndBarType(i === def.barCount - 1 ? VF.Barline.type.END : VF.Barline.type.SINGLE);
+            stave.setContext(ctx).draw();
+
+            const desc = descriptors[i] || [];
+            if (desc.length) {
+                const built = buildVexRhythmNotes(desc, 'b/4');
+                if (built.notes.length) {
+                    const voice = new VF.Voice({ num_beats: built.totalBeats || bpb, beat_value: 4 });
+                    voice.addTickables(built.notes);
+                    const noteArea = stave.getNoteEndX() - stave.getNoteStartX();
+                    new VF.Formatter().joinVoices([voice]).format([voice], noteArea);
+                    voice.draw(ctx, stave);
+                    built.beams.forEach(b => { try { b.setContext(ctx); b.draw(); } catch (e) { } });
+                    built.tuplets.forEach(t => { try { t.setContext(ctx); t.draw(); } catch (e) { } });
+                }
+            }
+            geoms.push({
+                bar: i,
+                noteStart: stave.getNoteStartX(),
+                noteEnd: stave.getNoteEndX(),
+                top: 8,
+                height: height - 16
+            });
+            x += widths[i];
+        }
+
+        const cursor = state.rhythmCursor[qid] || { bar: 0, beat: 0 };
+        addHomeworkStaffCursor(el, geoms, bpb, cursor.bar, cursor.beat, function (bar, beat) {
+            state.rhythmCursor[qid] = { bar: bar, beat: beat };
+            renderRhythmInput(parsed, def);
+            renderAnswerSummary();
+        });
+        return true;
+    }
+
+    // 旋律答题区：借用旋律听辨模块的 buildMelodyVexNotes（符杠、三连音、按小节换行）
+    function renderMelodyAnswerStaff(def, parsed) {
+        const el = $('hw-staff');
+        if (!el) return false;
+        if (typeof Vex === 'undefined' || !Vex.Flow || typeof buildMelodyVexNotes !== 'function') return false;
+        const VF = Vex.Flow;
+        const qid = currentQid();
+        const st = melodyAnswerState(qid);
+        const o = blankStaffOptions(def, qid);
+        const ts = selectedTimeSig(qid) || parsed.timeSig || '4/4';
+        const bpb = parseInt(String(ts).split('/')[0], 10) || 4;
+        const keySpec = st.keySpec || parsed.keySpec;
+        const keyFifths = parsed.key && typeof parsed.key.fifths === 'number' ? parsed.key.fifths : 0;
+        const vexKey = vexKeyForSpec(keySpec, keyFifths);
+        const beatsPerMeasure = bpb;
+        const beatValue = parseInt(String(ts).split('/')[1], 10) || 4;
+
+        const measures = Array.from({ length: def.barCount }, () => []);
+        (st.notes || []).forEach(n => {
+            const mi = Math.max(0, Math.min(def.barCount - 1, Math.floor((n.beat || 0) / bpb)));
+            measures[mi].push(n);
+        });
+        const vexMeasures = measures.map(list => {
+            const out = list.map(studentMelodyNoteForVex);
+            const used = list.reduce((s, n) => s + (n.durBeats || 0), 0);
+            if (used < bpb - 0.01) out.push(...studentGhostDescriptors(bpb - used));
+            return out;
+        });
+
+        const baseWidths = vexMeasures.map(m => {
+            const beats = m.reduce((s, n) => s + (n.duration === 'triplet' ? 1 / 3 : getNoteBeatsForDuration(n.duration, n.dots || 0)), 0) || beatsPerMeasure;
+            return Math.max(80, 30 + beats * 50);
+        });
+        const measuresPerLine = 4;
+        const lines = [];
+        for (let i = 0; i < def.barCount; i += measuresPerLine) {
+            const row = [];
+            for (let j = i; j < Math.min(i + measuresPerLine, def.barCount); j++) row.push(j);
+            lines.push(row);
+        }
+        const lineHeight = 80;
+        const lineStartExtra = (lineIdx) => 40 + (lineIdx === 0 ? 40 : 0);
+        const lineWidths = lines.map((line, li) => line.reduce((s, mi, pos) => s + baseWidths[mi] + (pos === 0 ? lineStartExtra(li) : 0), 0));
+        const width = Math.max(...lineWidths) + 20;
+        const height = lines.length * lineHeight + 16;
+
+        el.innerHTML = '';
+        const renderer = new VF.Renderer(el, VF.Renderer.Backends.SVG);
+        renderer.resize(width, height);
+        const ctx = renderer.getContext();
+        const geoms = [];
+
+        lines.forEach((lineMeasures, li) => {
+            const lineY = li * lineHeight + 8;
+            let x = 10;
+            lineMeasures.forEach((mi, posInLine) => {
+                const isLineStart = posInLine === 0;
+                const extra = isLineStart ? lineStartExtra(li) : 0;
+                const stave = new VF.Stave(x, lineY - 10, baseWidths[mi] + extra);
+                if (isLineStart) {
+                    stave.addClef('treble');
+                    if (o.showKey !== false) stave.addKeySignature(vexKey);
+                    if (li === 0 && o.showTime !== false) stave.addTimeSignature(ts);
+                    stave.setBegBarType(VF.Barline.type.SINGLE);
+                } else {
+                    stave.setBegBarType(VF.Barline.type.NONE);
+                }
+                const isLast = (li === lines.length - 1 && posInLine === lineMeasures.length - 1);
+                stave.setEndBarType(isLast ? VF.Barline.type.END : VF.Barline.type.SINGLE);
+                stave.setContext(ctx).draw();
+
+                const m = vexMeasures[mi] || [];
+                if (m.length) {
+                    const built = buildMelodyVexNotes(m, vexKey);
+                    if (built.notes.length) {
+                        const voice = new VF.Voice({ num_beats: built.totalBeats || beatsPerMeasure, beat_value: beatValue });
+                        voice.addTickables(built.notes);
+                        const noteArea = stave.getNoteEndX() - stave.getNoteStartX();
+                        new VF.Formatter().joinVoices([voice]).format([voice], noteArea);
+                        voice.draw(ctx, stave);
+                        built.beams.forEach(b => { try { b.setContext(ctx); b.draw(); } catch (e) { } });
+                        built.tuplets.forEach(t => { try { t.setContext(ctx); t.draw(); } catch (e) { } });
+                    }
+                }
+                geoms.push({
+                    bar: mi,
+                    noteStart: stave.getNoteStartX(),
+                    noteEnd: stave.getNoteEndX(),
+                    top: lineY - 12,
+                    height: lineHeight - 12
+                });
+                x += baseWidths[mi] + extra;
+            });
+        });
+
+        const cursorBeat = state.melodyCursor[qid] != null
+            ? state.melodyCursor[qid]
+            : (st.notes || []).reduce((s, n) => s + (n.durBeats || 0), 0);
+        const cBar = Math.max(0, Math.min(def.barCount - 1, Math.floor(cursorBeat / bpb)));
+        const localBeat = Math.max(0, Math.min(bpb, cursorBeat - cBar * bpb));
+        addHomeworkStaffCursor(el, geoms, bpb, cBar, localBeat, function (bar, beat) {
+            state.melodyCursor[qid] = bar * bpb + beat;
+            renderMelodyInput(parsed, def);
+            renderAnswerSummary();
+        });
+        return true;
     }
 
     function durLabel(beats) {
@@ -1948,7 +2311,7 @@
         while (guard++ < 128) {
             if (barIdx >= bars.length) { alert('最后一小节已填满，请撤销或清空后重填'); return; }
             if (beat + need > bpb + 1e-6) { barIdx += 1; beat = 0; continue; }
-            const conflicts = bars[barIdx].filter(e => beat < entryEnd(e) - 1e-6 && entryEnd(e) > beat + 1e-6);
+            const conflicts = bars[barIdx].filter(e => e.beat < beat + need - 1e-6 && entryEnd(e) > beat + 1e-6);
             if (conflicts.length) {
                 const ids = conflicts.map(c => c.id);
                 bars[barIdx] = bars[barIdx].filter(e => ids.indexOf(e.id) < 0);
@@ -2030,8 +2393,13 @@
         ensureAnswerState(qid, def, parsed);
         const st = melodyAnswerState(qid);
         const selectedTS = selectedTimeSig(qid);
+        const bpb = parseInt((selectedTS || (parsed && parsed.timeSig) || '4/4').split('/')[0], 10) || 4;
+        const cursorBeat = melodyCursorBeat(qid, st.notes);
+        const cursorBar = Math.min(def.barCount, Math.floor(cursorBeat / bpb) + 1);
+        const cursorBeatInBar = Math.floor(cursorBeat % bpb) + 1;
 
-        let html = '<div class="hw-melody-head"><span class="hw-melody-label">当前时值：</span>';
+        let html = '<div class="hw-melody-head">当前输入位置：第 ' + cursorBar + ' 小节 · 第 ' + cursorBeatInBar + ' 拍（点击上方五线谱可定位修改）</div>';
+        html += '<div class="hw-melody-head"><span class="hw-melody-label">当前时值：</span>';
         MELODY_DURATIONS.forEach(d => {
             const active = Math.abs(state.melodyDur - d.beats) < 0.01 ? ' active' : '';
             html += '<button class="hw-dur-btn' + active + '" onclick="HomeworkApp.setMelodyDur(' + d.beats + ',\'' + d.label + '\')">' + d.label + '</button>';
@@ -2109,6 +2477,51 @@
         renderCurrentQuestion();
     }
 
+    function melodyCursorBeat(qid, notes) {
+        const total = (notes || []).reduce((s, n) => s + (n.durBeats || 0), 0);
+        const c = state.melodyCursor[qid];
+        if (c == null || !isFinite(c)) return total;
+        return Math.max(0, Math.min(total, c));
+    }
+
+    // 在光标拍位写入/替换一个音符或休止符；后面的音只做整体位移，不清空
+    function editMelodyAtCursor(qid, def, note, bpb) {
+        const st = melodyAnswerState(qid);
+        const notes = st.notes || [];
+        const total = notes.reduce((s, n) => s + (n.durBeats || 0), 0);
+        let cursor = state.melodyCursor[qid];
+        if (cursor == null || !isFinite(cursor)) cursor = total;
+        cursor = Math.max(0, Math.min(total, cursor));
+
+        let idx = -1;
+        let start = 0;
+        for (let i = 0; i < notes.length; i++) {
+            const end = start + (notes[i].durBeats || 0);
+            if (cursor < end - 0.001) { idx = i; break; }
+            start = end;
+        }
+        const next = notes.slice();
+        if (idx >= 0) next.splice(idx, 1, note);
+        else next.push(note);
+
+        if (next.length > 96) { alert('本题音符过多（上限 96 个）'); return false; }
+        const maxBeats = def.barCount * bpb;
+        const newTotal = next.reduce((s, n) => s + (n.durBeats || 0), 0);
+        if (newTotal > maxBeats + 1e-6) {
+            alert('已达到 ' + def.barCount + ' 小节上限，请先撤销或清空');
+            return false;
+        }
+
+        let b = 0;
+        next.forEach(n => { n.beat = Math.round(b * 1000) / 1000; b += n.durBeats || 0; });
+        st.notes = next;
+        const afterIdx = idx >= 0 ? idx : next.length - 1;
+        let after = 0;
+        for (let i = 0; i <= afterIdx && i < next.length; i++) after += next[i].durBeats || 0;
+        state.melodyCursor[qid] = Math.round(after * 1000) / 1000;
+        return true;
+    }
+
     function handleMelodyInput(noteName) {
         const def = currentDef();
         if (!def || def.input !== 'melody') return;
@@ -2117,16 +2530,12 @@
         const qid = currentQid();
         const parsed = getParsedQuestion(state.assignmentId, def.key);
         ensureAnswerState(qid, def, parsed);
-        const st = melodyAnswerState(qid);
-        const notes = st.notes;
-        if (notes.length >= 96) { alert('本题音符过多（上限 96 个）'); return; }
         const bpb = parseInt((selectedTimeSig(qid) || (parsed && parsed.timeSig) || '4/4').split('/')[0], 10) || 4;
-        const cursor = notes.reduce((s, n) => s + (n.durBeats || 0), 0);
-        if (cursor >= def.barCount * bpb - 1e-6) {
-            alert('已达到 ' + def.barCount + ' 小节上限，请先撤销或清空');
-            return;
-        }
-        notes.push({ beat: Math.round(cursor * 100) / 100, durBeats: melodyQuickEffectiveBeats(), midi: midi });
+        if (!editMelodyAtCursor(qid, def, {
+            durBeats: melodyQuickEffectiveBeats(),
+            midi: midi,
+            rest: false
+        }, bpb)) return;
         renderMelodyInput(parsed || {}, def);
         renderAnswerSummary();
     }
@@ -2205,16 +2614,12 @@
         const qid = currentQid();
         const parsed = getParsedQuestion(state.assignmentId, def.key);
         ensureAnswerState(qid, def, parsed);
-        const st = melodyAnswerState(qid);
-        const notes = st.notes;
-        if (notes.length >= 96) { alert('本题音符过多（上限 96 个）'); return; }
         const bpb = parseInt((selectedTimeSig(qid) || (parsed && parsed.timeSig) || '4/4').split('/')[0], 10) || 4;
-        const cursor = notes.reduce((s, n) => s + (n.durBeats || 0), 0);
-        if (cursor >= def.barCount * bpb - 1e-6) {
-            alert('已达到 ' + def.barCount + ' 小节上限，请先撤销或清空');
-            return;
-        }
-        notes.push({ beat: Math.round(cursor * 100) / 100, durBeats: beats, midi: null, rest: true });
+        if (!editMelodyAtCursor(qid, def, {
+            durBeats: beats,
+            midi: null,
+            rest: true
+        }, bpb)) return;
         renderMelodyInput(parsed || {}, def);
         renderAnswerSummary();
     }
@@ -2225,6 +2630,7 @@
         const qid = currentQid();
         const st = melodyAnswerState(qid);
         st.notes.pop();
+        state.melodyCursor[qid] = (st.notes || []).reduce((s, n) => s + (n.durBeats || 0), 0);
         renderMelodyInput(getParsedQuestion(state.assignmentId, def.key) || {}, def);
         renderAnswerSummary();
     }
@@ -2239,6 +2645,7 @@
         st.keySpec = '';
         st.keyName = '';
         state.timeSigAnswers[qid] = '';
+        state.melodyCursor[qid] = 0;
         renderCurrentQuestion();
     }
 
@@ -2483,6 +2890,22 @@
         const res = computeResult();
         state.lastResult = res;
         saveResultRecord(res);
+        try {
+            if (typeof learningManager !== 'undefined' && learningManager.recordAssessment) {
+                learningManager.recordAssessment('homework', {
+                    module: 'homework',
+                    title: res.assignmentName || a.name,
+                    score: res.total,
+                    full: res.full,
+                    correct: 0,
+                    total: QUESTION_DEFS.length,
+                    accuracy: res.full > 0 ? Math.round((res.total / res.full) * 1000) / 10 : 0,
+                    elapsed: res.elapsed,
+                    userInfo: getUserInfo(),
+                    meta: { assignmentId: res.assignmentId }
+                });
+            }
+        } catch (e) { console.warn('作业成绩写入学习分析失败', e); }
         state.view = 'result';
         renderResult();
     }
@@ -2702,6 +3125,7 @@
         state.timeSigAnswers = {};
         state.rhythmCursor = {};
         state.rhythmBars = {};
+        state.melodyCursor = {};
         state.rhythmSeq = {};
         state.playCounts = {};
         state.metronomeQid = null;
@@ -2972,6 +3396,11 @@
                 selectedTimeSig: selectedTimeSig(currentQid())
             };
         },
+        normalizeClassName: normalizeClassName,
+        normalizeBankContextKey: normalizeBankContextKey,
+        migrateBankContexts: migrateBankContexts,
+        bankContextKey: contextKey,
+        getContextBank: getContextBank,
         mergeBankPack: mergeBankPack,
         buildExportHTML: function () {
             return state.lastResult ? buildResultHTML(state.lastResult, { showOwn: false, showCorrect: false, forExport: true }) : '';
