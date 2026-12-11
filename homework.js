@@ -930,7 +930,7 @@
         const def = currentDef();
         const parsed = getParsedQuestion(a.id, def.key);
         renderSelectorArea(def);
-        renderStaffInto('hw-staff', parsed, false, blankStaffOptions(def, currentQid()));
+        // #hw-staff 由 renderAnswerSummary() 按当前作答实时上屏
         if (isTeacher() && state.teacherPreview) {
             renderStaffInto('hw-answer-staff', parsed, true, { perSystem: 5, systemH: 120 });
         }
@@ -1038,6 +1038,172 @@
         }
     }
 
+    /* ---------- 学生作答的五线谱实时上屏 ---------- */
+    function studentDurFromBeats(beats) {
+        const b = Number(beats) || 0;
+        if (b >= 3.75) return 'w';
+        if (b >= 2.75) return 'hd';
+        if (b >= 1.75) return 'h';
+        if (b >= 1.25) return 'qd';
+        if (b >= 0.9) return 'q';
+        if (b >= 0.65) return '8d';
+        if (b >= 0.4) return '8';
+        return '16';
+    }
+
+    function studentNoteFromMidi(midi, beat, durBeats) {
+        const name = MC.midiName(midi); // 例如 C#4 / A#4
+        const m = /^([A-G])([#b]?)(-?\d+)$/.exec(name) || [];
+        const step = m[1] || 'C';
+        const acc = m[2] || '';
+        const octave = parseInt(m[3], 10) || 4;
+        const alter = acc === '#' ? 1 : (acc === 'b' ? -1 : 0);
+        return {
+            index: 0,
+            measure: 0,
+            beat: Math.round((Number(beat) || 0) * 1000) / 1000,
+            durUnits: 0,
+            durBeats: Math.round((Number(durBeats) || 0) * 1000) / 1000,
+            dur: studentDurFromBeats(durBeats),
+            rest: false,
+            midi: midi,
+            pitch: name,
+            alter: alter,
+            vex: step.toLowerCase() + '/' + octave,
+            staff: 1
+        };
+    }
+
+    // 把当前学生的作答构造成 MusicXmlCore.renderStaff 需要的谱例结构
+    function buildStudentStaffParsed(def, parsed) {
+        const qid = currentQid();
+        let bpb = parsed.beatsPerMeasure || parseInt(String(parsed.timeSig || '4/4').split('/')[0], 10) || 4;
+        let timeSig = parsed.timeSig;
+        let keySpec = parsed.keySpec;
+
+        if (def.input === 'pitch') {
+            const items = pitchAnswerItems(qid);
+            const measures = Array.from({ length: def.itemCount }, (_, i) => ({
+                index: i,
+                startBeat: i * bpb,
+                beats: bpb,
+                notes: []
+            }));
+            items.forEach((arr, i) => {
+                (arr || []).slice().sort((a, b) => a - b).forEach(midi => {
+                    measures[i].notes.push(studentNoteFromMidi(midi, i * bpb, bpb));
+                });
+            });
+            return Object.assign({}, parsed, {
+                measures: measures,
+                beatsPerMeasure: bpb,
+                beatType: parsed.beatType || 4,
+                timeSig: timeSig,
+                keySpec: keySpec
+            });
+        }
+
+        if (def.input === 'rhythm') {
+            const ts = selectedTimeSig(qid) || def.timeSig || parsed.timeSig || '4/4';
+            bpb = parseInt(String(ts).split('/')[0], 10) || bpb;
+            timeSig = ts;
+            const bars = state.rhythmBars[qid] || [];
+            const measures = Array.from({ length: def.barCount }, (_, i) => ({
+                index: i,
+                startBeat: i * bpb,
+                beats: bpb,
+                notes: []
+            }));
+            for (let i = 0; i < def.barCount; i++) {
+                rhythmBarNotesFromBars(bars, i, bpb, true).forEach(n => {
+                    if (n.rest) {
+                        measures[i].notes.push(studentRestFromBeat(n.beat, n.durBeats));
+                    } else if (n.midi != null) {
+                        measures[i].notes.push(studentNoteFromMidi(n.midi, n.beat, n.durBeats));
+                    }
+                });
+            }
+            return Object.assign({}, parsed, {
+                measures: measures,
+                beatsPerMeasure: bpb,
+                beatType: parsed.beatType || 4,
+                timeSig: timeSig,
+                keySpec: keySpec
+            });
+        }
+
+        // melody
+        const ts = selectedTimeSig(qid) || parsed.timeSig || '4/4';
+        bpb = parseInt(String(ts).split('/')[0], 10) || bpb;
+        timeSig = ts;
+        const st = melodyAnswerState(qid);
+        keySpec = st.keySpec || parsed.keySpec;
+        const measures = Array.from({ length: def.barCount }, (_, i) => ({
+            index: i,
+            startBeat: i * bpb,
+            beats: bpb,
+            notes: []
+        }));
+        (st.notes || []).forEach(n => {
+            const mi = Math.max(0, Math.min(def.barCount - 1, Math.floor((n.beat || 0) / bpb)));
+            if (n.rest) {
+                measures[mi].notes.push(studentRestFromBeat(n.beat, n.durBeats));
+                return;
+            }
+            if (n.midi == null) return;
+            measures[mi].notes.push(studentNoteFromMidi(n.midi, n.beat, n.durBeats));
+        });
+        return Object.assign({}, parsed, {
+            measures: measures,
+            beatsPerMeasure: bpb,
+            beatType: parsed.beatType || 4,
+            timeSig: timeSig,
+            keySpec: keySpec
+        });
+    }
+
+    function renderStudentStaff(def, parsed) {
+        const el = $('hw-staff');
+        if (!el) return;
+        if (!parsed) {
+            el.innerHTML = '<div class="hw-empty">该题尚未配置谱例'
+                + (isTeacher() ? '，请点击上方「上传 / 替换 MusicXML」' : '，请联系任课教师上传') + '</div>';
+            return;
+        }
+        const o = blankStaffOptions(def, currentQid());
+        const src = buildStudentStaffParsed(def, parsed);
+        try {
+            MC.renderStaff(el, src, {
+                showNotes: true,
+                clef: parsed.clef || 'treble',
+                maxWidth: 960,
+                perSystem: o.perSystem,
+                systemH: o.systemH,
+                keySpec: o.showKey !== false,
+                timeSig: o.showTime !== false
+            });
+        } catch (e) {
+            el.innerHTML = '<div class="hw-empty">五线谱渲染失败：' + esc(e && e.message ? e.message : e) + '</div>';
+        }
+    }
+
+    function studentRestFromBeat(beat, durBeats) {
+        return {
+            index: 0,
+            measure: 0,
+            beat: Math.round((Number(beat) || 0) * 1000) / 1000,
+            durUnits: 0,
+            durBeats: Math.round((Number(durBeats) || 0) * 1000) / 1000,
+            dur: studentDurFromBeats(durBeats),
+            rest: true,
+            midi: null,
+            pitch: '',
+            alter: 0,
+            vex: 'b/4',
+            staff: 1
+        };
+    }
+
     function durLabel(beats) {
         if (Math.abs(beats - 1 / 3) < 0.01) return '三连音';
         const d = MELODY_DURATIONS.find(x => Math.abs(x.beats - beats) < 0.01);
@@ -1045,9 +1211,10 @@
     }
 
     function renderAnswerSummary() {
+        const def = currentDef();
+        if (def) renderStudentStaff(def, getParsedQuestion(state.assignmentId, def.key));
         const el = $('hw-answer-summary');
         if (!el) return;
-        const def = currentDef();
         const qid = currentQid();
         let text = '尚未作答';
 
@@ -1631,7 +1798,7 @@
         }
     }
 
-    function rhythmBarNotesFromBars(bars, barIndex, bpb) {
+    function rhythmBarNotesFromBars(bars, barIndex, bpb, includeRests) {
         const entries = (bars && bars[barIndex]) || [];
         const notes = [];
         entries.slice().sort((a, b) => a.beat - b.beat).forEach(entry => {
@@ -1643,6 +1810,13 @@
                         beat: Math.round(beat * 100) / 100,
                         durBeats: Math.round((ev.beats || 0) * 100) / 100,
                         midi: 72
+                    });
+                } else if (includeRests) {
+                    notes.push({
+                        beat: Math.round(beat * 100) / 100,
+                        durBeats: Math.round((ev.beats || 0) * 100) / 100,
+                        midi: null,
+                        rest: true
                     });
                 }
                 beat += ev.beats || 0;

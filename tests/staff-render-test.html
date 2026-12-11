@@ -80,6 +80,18 @@
                 ok(bars.length === 4 && bars.slice(0, 3).every(t => t === SINGLE) && bars[3] === END,
                     '4 小节小节线完整（3 个单线 + 结尾）(got ' + bars.join(',') + ')');
 
+                // 1.1 带休止符的谱例也能正常渲染（学生节奏/旋律答案常用）
+                const xmlRest = makeXml(0, [
+                    note('<pitch><step>C</step><octave>4</octave></pitch>', 2, 'half') + note('<rest/>', 2, 'half'),
+                    note('<rest/>', 4, 'whole')
+                ]);
+                try {
+                    MusicXmlCore.renderStaff(document.getElementById('staff'), MusicXmlCore.parse(xmlRest), { showNotes: true });
+                    ok(true, '带休止符的谱例渲染成功');
+                } catch (e) {
+                    ok(false, '带休止符的谱例渲染失败：' + e.message);
+                }
+
                 // 2. F 大调（调号含 Bb）：Bb 不画，B 还原画还原号
                 accs.length = 0; bars.length = 0;
                 const xmlF = makeXml(-1, [

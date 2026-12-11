@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>homework-staff-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="homework-app"></div>
+
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script src="../homework.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            let prevBank = null;
+            function staffMarks() {
+                const svg = document.querySelector('#hw-staff svg');
+                return svg ? svg.querySelectorAll('path,text').length : 0;
+            }
+            try {
+                const T = window.HomeworkAppTest;
+                ok(!!window.Vex, 'VexFlow loaded');
+                ok(!!T, 'HomeworkAppTest loaded');
+
+                const ctx = '测试学校|测试班';
+                const bank = { contexts: {} };
+                bank.contexts[ctx] = { questions: {}, updatedAt: 1 };
+                T.QUESTION_DEFS.forEach(d => {
+                    bank.contexts[ctx].questions['A1::' + d.key] = {
+                        xml: T.demoXml(0, d.key), fileName: 'demo.musicxml', updatedAt: 1
+                    };
+                });
+                prevBank = localStorage.getItem('listening_hw_bank_v1');
+                localStorage.setItem('listening_hw_bank_v1', JSON.stringify(bank));
+                localStorage.setItem('listening_hw_teacher_class_v1', '测试班');
+                window.isTeacherUser = function () { return true; };
+                window.getSavedUserInfo = function () {
+                    return { school: '测试学校', majorClass: '任课教师', name: '测试教师' };
+                };
+
+                window.HomeworkApp.open('A1');
+
+                // 单音：点 C4 后五线谱出现音符
+                window.HomeworkApp.selectQuestion(0);
+                const baseSingle = staffMarks();
+                window.HomeworkApp.pitchInput('C4');
+                ok(staffMarks() > baseSingle, '单音：点击 C4 后五线谱即时出现音符');
+
+                // 音程：两个音都上屏
+                window.HomeworkApp.selectQuestion(1);
+                const baseInterval = staffMarks();
+                window.HomeworkApp.pitchInput('C4');
+                const afterOne = staffMarks();
+                window.HomeworkApp.pitchInput('E4');
+                ok(afterOne > baseInterval && staffMarks() > afterOne, '音程：两个音依次上屏');
+
+                // 和弦：三个音都上屏
+                window.HomeworkApp.selectQuestion(2);
+                const baseChord = staffMarks();
+                window.HomeworkApp.pitchInput('C4');
+                window.HomeworkApp.pitchInput('E4');
+                const afterTwo = staffMarks();
+                window.HomeworkApp.pitchInput('G4');
+                ok(afterTwo > baseChord && staffMarks() > afterTwo, '和弦：三个音依次上屏');
+
+                // 节奏：选拍号 + 插入节奏后上屏
+                window.HomeworkApp.selectQuestion(3);
+                window.HomeworkApp.setTimeSig('2/4');
+                const baseRhythm = staffMarks();
+                window.HomeworkApp.rhythmInsert('四分');
+                const afterRhythm = staffMarks();
+                ok(afterRhythm > baseRhythm, '节奏：插入节奏型后五线谱即时出现音符');
+                window.HomeworkApp.rhythmInsert('休止1拍');
+                ok(staffMarks() > afterRhythm, '节奏：休止符也上屏');
+
+                // 旋律：点音名后上屏
+                window.HomeworkApp.selectQuestion(5);
+                window.HomeworkApp.setTimeSig('4/4');
+                const baseMelody = staffMarks();
+                window.HomeworkApp.melodyQuickNote('C');
+                const afterMelody = staffMarks();
+                ok(afterMelody > baseMelody, '旋律：点音名后五线谱即时出现音符');
+                window.HomeworkApp.melodyRest(1, '四分休止');
+                ok(staffMarks() > afterMelody, '旋律：休止符也上屏');
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            try {
+                if (prevBank === null) localStorage.removeItem('listening_hw_bank_v1');
+                else localStorage.setItem('listening_hw_bank_v1', prevBank);
+                localStorage.removeItem('listening_hw_teacher_class_v1');
+            } catch (e) { }
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>
