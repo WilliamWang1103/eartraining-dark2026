@@ -6,6 +6,20 @@
     -webkit-tap-highlight-color: transparent;
 }
 
+/* 尺寸变量：手机 / 平板 / 桌面宽屏三档由下方媒体查询覆盖（借鉴和声 App） */
+:root {
+    --app-max-width: 450px;
+    --app-radius: 44px;
+    --app-height: 95vh;
+    --app-max-height: 850px;
+}
+
+@supports (height: 100dvh) {
+    :root {
+        --app-height: 95dvh;
+    }
+}
+
 /* ============================================
    全局隐藏滚动条但保留滚动功能
    ============================================ */
@@ -55,14 +69,14 @@ body {
 
 .app-wrapper {
     width: 100%;
-    max-width: 450px;
-    /* ← 手机宽度限制 */
-    height: 95vh;
+    max-width: var(--app-max-width);
+    /* ← 手机宽度限制（桌面由媒体查询放宽） */
+    height: var(--app-height);
     /* ← 手机高度 */
-    max-height: 850px;
+    max-height: var(--app-max-height);
     background: rgba(20, 30, 40, 0.92);
     backdrop-filter: blur(2px);
-    border-radius: 44px;
+    border-radius: var(--app-radius);
     /* ← 圆角效果 */
     box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
     overflow: hidden;
@@ -78,6 +92,73 @@ body {
     /* 整体等比缩小，适配窄屏手机，防止横排按钮竖排 */
     zoom: 0.85;
 }
+
+/* 平板 / 中等宽度窗口（481px 起）：解除 450px 锁宽与 0.85 缩放 */
+@media (min-width: 481px) {
+    :root {
+        --app-max-width: 660px;
+        --app-radius: 32px;
+        --app-height: 92vh;
+        --app-max-height: 1000px;
+    }
+
+    @supports (height: 100dvh) {
+        :root {
+            --app-height: 92dvh;
+        }
+    }
+
+    .app-wrapper {
+        zoom: 1;
+    }
+}
+
+/* 宽屏 / 桌面（≥1024px）：自动切换为桌面布局，不再锁手机宽度 */
+@media (min-width: 1024px) {
+    :root {
+        --app-max-width: 1180px;
+        --app-radius: 24px;
+        --app-height: 100vh;
+        --app-max-height: none;
+    }
+
+    @supports (height: 100dvh) {
+        :root {
+            --app-height: 100dvh;
+        }
+    }
+
+    .app-wrapper {
+        zoom: 1;
+        border-radius: var(--app-radius);
+    }
+
+    .home-page {
+        max-width: 1000px;
+        margin: 0 auto;
+        padding: 20px 24px;
+    }
+
+    .exercise-page {
+        padding: 18px 22px;
+    }
+
+    /* 五线谱在宽屏中居中，避免贴着左边缘 */
+    .exam-staff-container svg,
+    #hw-staff svg,
+    #hw-answer-staff svg {
+        display: block;
+        margin: 0 auto;
+    }
+}
+
+/* 超宽屏（≥1600px，常见 1920 投影）：进一步放宽 */
+@media (min-width: 1600px) {
+    :root {
+        --app-max-width: 1400px;
+    }
+}
+
 
 /* 隐藏 app-wrapper 的滚动条 */
 .app-wrapper::-webkit-scrollbar {
@@ -4366,6 +4447,42 @@ body {
     margin-bottom: 12px;
 }
 
+/* 综合考试：播放速度 / 节拍器（默认 65 / 45，可调） */
+.exam-bpm-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: -4px 0 12px;
+    font-size: 0.76rem;
+    color: rgba(255, 255, 255, 0.66);
+}
+
+.exam-bpm-label {
+    margin-right: 2px;
+}
+
+.exam-bpm-row .hw-bpm-btn {
+    width: 24px;
+    height: 26px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.22);
+}
+
+.exam-bpm-row #exam-bpm-value {
+    min-width: 24px;
+    text-align: center;
+    color: #ffd966;
+    font-weight: 700;
+}
+
+.exam-bpm-row .hw-tool-btn {
+    padding: 5px 9px;
+    font-size: 0.7rem;
+}
+
 .exam-progress-bar {
     width: 100%;
     height: 6px;
@@ -5766,6 +5883,120 @@ body {
     display: none;
 }
 
+/* ===== 旋律快速记写条（浮于钢琴键盘上方） ===== */
+.qe-bar {
+    position: sticky;
+    top: 6px;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    margin: 6px 0;
+    background: rgba(8, 22, 34, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(8px);
+}
+
+.qe-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px;
+}
+
+.qe-label {
+    font-size: 0.64rem;
+    color: rgba(255, 255, 255, 0.5);
+    margin-right: 2px;
+    white-space: nowrap;
+}
+
+.qe-btn {
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #eaf6f4;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1;
+    padding: 6px 7px;
+    min-width: 28px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.qe-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+}
+
+.qe-btn:active {
+    transform: translateY(1px);
+}
+
+.qe-btn.active {
+    background: linear-gradient(135deg, #c97b2d, #9c4b16);
+    border-color: rgba(255, 183, 77, 0.75);
+    color: #fff;
+}
+
+.qe-note {
+    min-width: 26px;
+    padding: 6px 4px;
+}
+
+.qe-acc,
+.qe-oct {
+    min-width: 26px;
+}
+
+.qe-oct-display {
+    min-width: 26px;
+    text-align: center;
+    color: #ffd966;
+    font-weight: 700;
+    font-size: 0.78rem;
+}
+
+.qe-undo {
+    margin-left: 2px;
+}
+
+.qe-dot {
+    min-width: 24px;
+}
+
+.qe-triplet,
+.qe-rest {
+    min-width: 40px;
+    padding: 6px 6px;
+}
+
+.qe-hint {
+    font-size: 0.58rem;
+    color: rgba(255, 255, 255, 0.42);
+    line-height: 1.35;
+}
+
+@media (max-width: 420px) {
+    .qe-btn {
+        padding: 6px 5px;
+        min-width: 24px;
+    }
+
+    .qe-note {
+        min-width: 22px;
+    }
+
+    .qe-hint {
+        display: none;
+    }
+}
+
+
 .hw-practice-tools {
     display: flex;
     align-items: center;
@@ -5860,6 +6091,14 @@ body {
     font-size: 0.76rem;
     font-weight: 700;
     color: #ffd966;
+}
+
+.hw-metro-unit {
+    font-size: 0.6rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: rgba(255, 255, 255, 0.5);
+    white-space: nowrap;
 }
 
 .hw-metro-ts {

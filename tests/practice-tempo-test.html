@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>practice-tempo-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="homework-app"></div>
+
+    <!-- 用桩替代 app.js 的用户信息，便于在纯静态页面里打开作业详情 -->
+    <script>
+        window.isTeacherUser = function () { return true; };
+        window.getSavedUserInfo = function () {
+            return { school: '测试学校', majorClass: '任课教师', name: '测试教师' };
+        };
+    </script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../homework.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            function bpmText() {
+                const el = document.getElementById('hw-metronome-bpm');
+                return el ? String(el.textContent).trim() : '';
+            }
+            function clickBpm(delta) {
+                const btn = document.querySelector('#hw-toolbar [data-hw-bpm="' + delta + '"]');
+                if (btn) btn.click();
+            }
+            // 测试会写入作业题库 / 教师班级，结束后恢复原值，避免污染本地真实数据
+            let prevBank = null, prevClass = null;
+
+            try {
+                const MC = window.MusicXmlCore;
+                const T = window.HomeworkAppTest;
+                ok(!!T && typeof T.defaultBpmFor === 'function', 'HomeworkAppTest.defaultBpmFor 可用');
+                ok(!!T && typeof T.playbackTempoFor === 'function', 'HomeworkAppTest.playbackTempoFor 可用');
+
+                // ---------- 1. 默认速度：单音/音程/和弦 65，节奏/旋律 45 ----------
+                const expect = { single: 65, interval: 65, chord: 65, rhythm24: 45, rhythm34: 45, melody: 45 };
+                T.QUESTION_DEFS.forEach(d => {
+                    ok(T.defaultBpmFor(d) === expect[d.key],
+                        d.name + ' 默认 ' + expect[d.key] + ' BPM (got ' + T.defaultBpmFor(d) + ')');
+                });
+
+                // ---------- 2. 播放速度统一取节拍器 BPM ----------
+                T.QUESTION_DEFS.forEach(d => {
+                    ok(T.playbackTempoFor(d, 72, { tempo: 80 }) === 72,
+                        d.name + ' 播放跟随节拍器 72 BPM');
+                    ok(T.playbackTempoFor(d, 0, { tempo: 80 }) === 80,
+                        d.name + ' 无有效 BPM 时回退谱面 tempo');
+                    ok(T.playbackTempoFor(d, null, null) === T.defaultBpmFor(d),
+                        d.name + ' 无 BPM / 无谱面时用题型默认值');
+                });
+
+                // ---------- 3. 真实作业详情页：工具栏 / 默认值 / 调节 / 播放 ----------
+                const ctx = '测试学校|测试班';
+                const bank = { contexts: {} };
+                bank.contexts[ctx] = { questions: {}, updatedAt: 1 };
+                T.QUESTION_DEFS.forEach(d => {
+                    bank.contexts[ctx].questions['A1::' + d.key] = {
+                        xml: T.demoXml(0, d.key),
+                        fileName: 'demo.musicxml',
+                        updatedAt: 1
+                    };
+                });
+                prevBank = localStorage.getItem('listening_hw_bank_v1');
+                prevClass = localStorage.getItem('listening_hw_teacher_class_v1');
+                localStorage.setItem('listening_hw_bank_v1', JSON.stringify(bank));
+                localStorage.setItem('listening_hw_teacher_class_v1', '测试班');
+                // 播放不出声：只记录本次播放使用的 BPM
+                MC.unlockAudio = function () { return true; };
+                MC.play = function (parsed, opts) {
+                    window.__playedTempo = (opts && opts.tempo) || 0;
+                    return { stop: function () { }, duration: 0, finished: Promise.resolve() };
+                };
+
+                window.HomeworkApp.open('A1');
+                const toolbar = document.getElementById('hw-toolbar');
+                ok(!!toolbar, '作业详情页生成 #hw-toolbar');
+                ok(!!toolbar && /节拍器/.test(toolbar.textContent), '单音页显示节拍器按钮');
+                ok(!!toolbar && /BPM/.test(toolbar.textContent), '速度旁显示 BPM 单位');
+                ok(!!document.getElementById('hw-a4-btn'), '单音页仍保留 A4');
+                ok(bpmText() === '65', '单音页默认 65 BPM (got ' + bpmText() + ')');
+
+                clickBpm(5);
+                ok(bpmText() === '70', '单音页可 +5 调到 70 BPM (got ' + bpmText() + ')');
+                window.HomeworkApp.play();
+                ok(window.__playedTempo === 70, '单音播放跟随调节后的 70 BPM (got ' + window.__playedTempo + ')');
+
+                for (let i = 0; i < 20; i++) clickBpm(-5);
+                ok(bpmText() === '40', '速度下限 40 BPM (got ' + bpmText() + ')');
+                for (let i = 0; i < 40; i++) clickBpm(5);
+                ok(bpmText() === '208', '速度上限 208 BPM (got ' + bpmText() + ')');
+
+                window.HomeworkApp.selectQuestion(1);
+                ok(bpmText() === '65', '音程页默认 65 BPM (got ' + bpmText() + ')');
+                ok(!!document.getElementById('hw-metronome-btn'), '音程页显示节拍器');
+                window.HomeworkApp.selectQuestion(2);
+                ok(bpmText() === '65', '和弦页默认 65 BPM (got ' + bpmText() + ')');
+
+                window.HomeworkApp.selectQuestion(3);
+                ok(bpmText() === '45', '2/4 节奏页默认 45 BPM (got ' + bpmText() + ')');
+                ok(!document.getElementById('hw-a4-btn'), '节奏页不显示 A4');
+                window.HomeworkApp.play();
+                ok(window.__playedTempo === 45, '节奏播放跟随节拍器 45 BPM (got ' + window.__playedTempo + ')');
+
+                clickBpm(5);
+                clickBpm(5);
+                ok(bpmText() === '55', '节奏页可自行调节到 55 BPM (got ' + bpmText() + ')');
+                window.HomeworkApp.selectQuestion(4);
+                ok(bpmText() === '45', '切到 3/4 节奏后回到该题默认 45 BPM (got ' + bpmText() + ')');
+
+                window.HomeworkApp.selectQuestion(5);
+                ok(bpmText() === '45', '旋律页默认 45 BPM (got ' + bpmText() + ')');
+                ok(!!document.getElementById('hw-a4-btn'), '旋律页保留 A4');
+                ok(!!document.getElementById('hw-metronome-btn'), '旋律页保留节拍器');
+                window.HomeworkApp.play();
+                ok(window.__playedTempo === 45, '旋律播放跟随节拍器 45 BPM (got ' + window.__playedTempo + ')');
+
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            // 恢复测试前的作业题库 / 教师班级
+            try {
+                if (prevBank === null) localStorage.removeItem('listening_hw_bank_v1');
+                else localStorage.setItem('listening_hw_bank_v1', prevBank);
+                if (prevClass === null) localStorage.removeItem('listening_hw_teacher_class_v1');
+                else localStorage.setItem('listening_hw_teacher_class_v1', prevClass);
+            } catch (e) { }
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>
+

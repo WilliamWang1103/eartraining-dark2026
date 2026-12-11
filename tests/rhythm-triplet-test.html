@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>rhythm-triplet-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../homework.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+
+            // 与 Sibelius 导出一致：divisions=256，三连音八分音符写成 85/85/86
+            function noteXml(units, type, opts) {
+                const o = opts || {};
+                let s = '<note>';
+                if (o.rest) {
+                    s += '<rest/>';
+                } else {
+                    s += '<pitch><step>' + (o.step || 'A') + '</step>'
+                        + '<octave>' + (o.octave || 4) + '</octave></pitch>';
+                }
+                s += '<duration>' + units + '</duration><voice>1</voice><type>' + type + '</type>';
+                if (o.tuplet) {
+                    s += '<time-modification><actual-notes>3</actual-notes>'
+                        + '<normal-notes>2</normal-notes><normal-type>eighth</normal-type></time-modification>';
+                }
+                return s + '</note>';
+            }
+
+            function buildXml(beats, measures, title) {
+                let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+                xml += '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" '
+                    + '"http://www.musicxml.org/dtds/partwise.dtd">\n';
+                xml += '<score-partwise version="3.1"><work><work-title>' + (title || '节奏三连音回归')
+                    + '</work-title></work>';
+                xml += '<part-list><score-part id="P1"><part-name>Music</part-name></score-part></part-list><part id="P1">';
+                measures.forEach((ns, i) => {
+                    xml += '<measure number="' + (i + 1) + '">';
+                    if (i === 0) {
+                        xml += '<attributes><divisions>256</divisions>'
+                            + '<key><fifths>0</fifths><mode>major</mode></key>'
+                            + '<time><beats>' + beats + '</beats><beat-type>4</beat-type></time>'
+                            + '<clef><sign>G</sign><line>2</line></clef></attributes>';
+                    }
+                    xml += ns.join('');
+                    xml += '</measure>';
+                });
+                xml += '</part></score-partwise>';
+                return xml;
+            }
+
+            try {
+                ok(!!window.MusicXmlCore, 'MusicXmlCore loaded');
+                ok(!!window.HomeworkAppTest, 'HomeworkAppTest loaded');
+                const MC = window.MusicXmlCore;
+                const T = window.HomeworkAppTest;
+
+
+                // ---------- 2/4：第 2、3 小节带三连音，第 4 小节全休止 ----------
+                const xml24 = buildXml(2, [
+                    [noteXml(256, 'quarter'), noteXml(256, 'quarter')],
+                    [noteXml(256, 'quarter'),
+                     noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(86, 'eighth', { tuplet: true })],
+                    [noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(86, 'eighth', { tuplet: true }),
+                     noteXml(256, 'quarter')],
+                    [noteXml(512, 'half', { rest: true })]
+                ], '2/4 三连音回归');
+
+                let p24;
+                try {
+                    p24 = MC.parse(xml24);
+                    ok(true, '2/4 三连音谱例解析成功');
+                } catch (e) {
+                    ok(false, '2/4 三连音谱例解析失败：' + e.message);
+                }
+                if (p24) {
+                    ok(p24.timeSig === '2/4', '2/4 拍号识别 (got ' + p24.timeSig + ')');
+                    ok(p24.measures.length === 4, '2/4 小节数=4 (got ' + p24.measures.length + ')');
+                    const err24 = T.validateParsed('rhythm24', p24);
+                    ok(err24 === '', '2/4 带三连音的谱例通过上传校验' + (err24 ? ' -> ' + err24 : ''));
+
+                    const m2 = p24.measures[1].notes;
+                    const start2 = p24.measures[1].startBeat;
+                    ok(m2.length === 4, '第 2 小节音数=4 (got ' + m2.length + ')');
+                    if (m2.length === 4) {
+                        ok(Math.abs((m2[2].beat - start2) - 1.332) < 0.002,
+                            '三连音拍位保留 1.332（不是 1.25）(got ' + (m2[2].beat - start2).toFixed(3) + ')');
+                        ok(Math.abs((m2[3].beat - start2) - 1.664) < 0.002,
+                            '三连音拍位保留 1.664（不是 1.75）(got ' + (m2[3].beat - start2).toFixed(3) + ')');
+                        ok(Math.abs(m2[2].durBeats - 0.332) < 0.002,
+                            '三连音时值保留 0.332 拍 (got ' + m2[2].durBeats + ')');
+                    }
+                    let end2 = 0;
+                    m2.forEach(n => { end2 = Math.max(end2, (n.beat - start2) + n.durBeats); });
+                    ok(Math.abs(end2 - 2) < 0.01, '第 2 小节末尾正好到 2 拍 (got ' + end2.toFixed(3) + ')');
+
+                    const sounded24 = p24.notes.filter(n => !n.rest && n.midi != null);
+                    const full24 = T.scoreRhythmQuestion(T.QUESTION_DEFS[3], p24, {
+                        timeSig: '2/4', notes: sounded24
+                    });
+                    ok(full24.got === 10, '2/4 三连音谱例标准答案满分 10 (got ' + full24.got + ')');
+
+                    const wrong24 = T.scoreRhythmQuestion(T.QUESTION_DEFS[3], p24, {
+                        timeSig: '3/4', notes: sounded24
+                    });
+                    ok(wrong24.got === 0, '2/4 选错拍号不得分 (got ' + wrong24.got + ')');
+
+                    ok(p24.notes.filter(n => !n.rest).every(n => n.pitch === 'A4'),
+                        '教师文件全用 A4 时解析正常（音高不参与节奏校验）');
+                }
+
+                // ---------- 3/4：三连音在第 3 小节，且小节末尾是三连音 ----------
+                const xml34 = buildXml(3, [
+                    [noteXml(256, 'quarter'), noteXml(256, 'quarter'), noteXml(256, 'quarter')],
+                    [noteXml(512, 'half'),
+                     noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(86, 'eighth', { tuplet: true })],
+                    [noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(85, 'eighth', { tuplet: true }),
+                     noteXml(86, 'eighth', { tuplet: true }),
+                     noteXml(256, 'quarter'), noteXml(256, 'quarter')],
+                    [noteXml(256, 'quarter'), noteXml(512, 'half', { rest: true })]
+                ], '3/4 三连音回归');
+
+                let p34;
+                try {
+                    p34 = MC.parse(xml34);
+                    ok(true, '3/4 三连音谱例解析成功');
+                } catch (e) {
+                    ok(false, '3/4 三连音谱例解析失败：' + e.message);
+                }
+                if (p34) {
+                    const err34 = T.validateParsed('rhythm34', p34);
+                    ok(err34 === '', '3/4 带三连音的谱例通过上传校验' + (err34 ? ' -> ' + err34 : ''));
+                    const sounded34 = p34.notes.filter(n => !n.rest && n.midi != null);
+                    const full34 = T.scoreRhythmQuestion(T.QUESTION_DEFS[4], p34, {
+                        timeSig: '3/4', notes: sounded34
+                    });
+                    ok(full34.got === 10, '3/4 三连音谱例标准答案满分 10 (got ' + full34.got + ')');
+                }
+
+                // ---------- 真正没填满的小节仍然要被拒绝 ----------
+                const xmlShort = buildXml(2, [
+                    [noteXml(256, 'quarter'), noteXml(128, 'eighth')],   // 只有 1.5 拍
+                    [noteXml(512, 'half')],
+                    [noteXml(512, 'half')],
+                    [noteXml(512, 'half')]
+                ], '2/4 时值不足');
+                const pShort = MC.parse(xmlShort);
+                const errShort = T.validateParsed('rhythm24', pShort);
+                ok(/时值未填满/.test(errShort), '真正时值不足的谱例仍被拒绝 (got ' + (errShort || '通过') + ')');
+
+                // ---------- 示例谱例：节奏题统一 A4 ----------
+                ['rhythm24', 'rhythm34'].forEach(key => {
+                    const demo = T.demoXml(0, key);
+                    const dp = MC.parse(demo);
+                    const pitched = dp.notes.filter(n => !n.rest && n.midi != null);
+                    ok(pitched.length > 0 && pitched.every(n => n.pitch === 'A4'),
+                        key + ' 示例谱例音高统一为 A4 (got '
+                        + Array.from(new Set(pitched.map(n => n.pitch))).join(',') + ')');
+                });
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>
+

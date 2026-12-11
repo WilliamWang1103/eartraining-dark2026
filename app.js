@@ -11,6 +11,7 @@ const chordAppState = {
     qualityCorrect: 0,
     isPlaying: false,
     testInProgress: false,
+    bpm: 65, // 练习速度（BPM）：和弦默认 65
     difficulty: 1,
     scaleDifficulty: 1,
     currentScale: 'C大调', // 当前调式调性
@@ -41,6 +42,7 @@ const chordAppState = {
 const singleAppState = {
     currentMode: 'practice', // 'practice' | 'test'
     testInProgress: false, // 测试是否进行中
+    bpm: 65, // 练习速度（BPM）：单音默认 65，可在测试模式左下角节拍器调节
     currentVoices: 1, // 1=单声部, 2=双声部, 3=三声部
     currentScale: 'C大调', // 当前调式调性
     currentLevel: '听高音', // '听高音' | '听中音' | '听低音'
@@ -79,6 +81,7 @@ const intervalAppState = {
     currentMode: 'practice', // 'practice' | 'test'
     currentFunction: 'pitch', // 'pitch'(音程音高) | 'quality'(音程性质)
     testInProgress: false, // 测试是否进行中
+    bpm: 65, // 练习速度（BPM）：音程默认 65
     currentScale: 'C大调', // 当前调式调性
     scaleNotes: [], // 当前调式包含的音符
     lastQuestion: null, // 最后一题的音程 [note1, note2]
@@ -138,7 +141,7 @@ const rhythmAppState = {
     selectedRhythms: [], // 用户选择的所有节奏（数组）
     activeSlotIndex: -1, // 当前激活的槽位索引（-1表示未激活）
     metronomeOn: false, // 节拍器开关
-    bpm: 72, // 节拍速度
+    bpm: 45, // 节拍速度（BPM）：节奏默认 45
     difficulty: 1, // 难度级别
     scaleDifficulty: 1, // 拍型难度
     paramType: 'rhythm', // 当前参数类型：'rhythm'(节奏型) 或 'meter'(节拍)
@@ -182,7 +185,9 @@ const melodyAppState = {
     restModeOn: false, // 休止符开关
     isPlaying: false,
     stopRequested: false, // 请求停止播放的标志
-    bpm: 72,
+    bpm: 45, // 练习速度（BPM）：旋律默认 45
+    quickAcc: 0, // 快速记写：当前升降号（1=♯，-1=♭，0=还原）
+    quickOctave: 4, // 快速记写：当前八度
     osmd: null, // OSMD实例
     vexflowRenderer: null, // VexFlow渲染器
     vexflowContext: null,
@@ -1262,14 +1267,78 @@ function stopNoteWithWebAudio(note) {
 }
 
 /* ---------------- 全局浮动练习工具（各题型测试模式） ---------------- */
-// 仅测试模式显示：单音/音程/和弦→A4；节奏→节拍器；旋律→A4+节拍器；练习模式保持原样
+// 测试模式下六种题型都显示：A4（单音/音程/和弦/旋律）+ 节拍器（全部题型）；练习模式保持原样
 const practiceToolsState = {
     module: null,
     metronomeOn: false,
-    bpm: 90,
+    bpm: 65,
     timer: null
 };
 let practiceToolsLastKey = '';
+
+// 各模块默认练习速度（BPM）：单音 / 音程 / 和弦 65，节奏 / 旋律 45
+const PRACTICE_BPM_DEFAULTS = { single: 65, interval: 65, chord: 65, rhythm: 45, melody: 45 };
+const PRACTICE_BPM_MIN = 40;
+const PRACTICE_BPM_MAX = 208;
+
+function practiceModuleState(mod) {
+    return {
+        single: singleAppState,
+        interval: intervalAppState,
+        chord: chordAppState,
+        rhythm: rhythmAppState,
+        melody: melodyAppState
+    }[mod] || null;
+}
+
+function defaultPracticeBpm(mod) { return PRACTICE_BPM_DEFAULTS[mod] || PRACTICE_BPM_DEFAULTS.single; }
+
+function clampPracticeBpm(v, mod) {
+    const n = Math.round(Number(v));
+    if (!isFinite(n) || n <= 0) return defaultPracticeBpm(mod);
+    return Math.max(PRACTICE_BPM_MIN, Math.min(PRACTICE_BPM_MAX, n));
+}
+
+function getModuleBpm(mod) {
+    const st = practiceModuleState(mod);
+    const b = st ? Number(st.bpm) : NaN;
+    return (isFinite(b) && b > 0) ? clampPracticeBpm(b, mod) : defaultPracticeBpm(mod);
+}
+
+function setModuleBpm(mod, bpm) {
+    const v = clampPracticeBpm(bpm, mod);
+    const st = practiceModuleState(mod);
+    if (st) st.bpm = v;
+    // 旋律页自带的节拍器复用 rhythmAppState，保持同步
+    if (mod === 'melody' && typeof rhythmAppState !== 'undefined') rhythmAppState.bpm = v;
+    syncModuleBpmUI(mod, v);
+    return v;
+}
+
+// 模块自带的 BPM 滑块 / 显示与浮动节拍器保持一致
+function syncModuleBpmUI(mod, bpm) {
+    const v = clampPracticeBpm(bpm, mod);
+    if (mod === 'rhythm' || mod === 'melody') {
+        const slider = document.getElementById(mod + '-bpm');
+        if (slider) slider.value = v;
+        const disp = document.getElementById('bpm-display-' + mod);
+        if (disp) disp.textContent = v;
+    }
+    if (mod === 'melody') {
+        const lbl = document.querySelector('label[for="melody-bpm"]');
+        if (lbl) lbl.textContent = `节拍器 (${v})`;
+    }
+}
+
+// 一拍的秒数：所有题型的播放时长都按各自 BPM 换算
+function practiceBeatSeconds(mod) { return 60 / getModuleBpm(mod); }
+
+// 模块自带的 BPM 滑块改变时，同步浮动节拍器显示
+function syncPracticeToolsBpm(mod, bpm) {
+    if (practiceToolsState.module !== mod) return;
+    practiceToolsState.bpm = clampPracticeBpm(bpm, mod);
+    ptUpdateMetronomeUI();
+}
 
 function ensurePracticeToolsEl() {
     let el = document.getElementById('practice-tools-fab');
@@ -1313,7 +1382,7 @@ function ptStartMetronome() {
     if (practiceToolsState.metronomeOn) return;
     try { ensureAudioReady(); } catch (e) { }
     practiceToolsState.metronomeOn = true;
-    const bpm = Math.max(40, Math.min(208, practiceToolsState.bpm || 90));
+    const bpm = clampPracticeBpm(practiceToolsState.bpm || getModuleBpm(practiceToolsState.module), practiceToolsState.module);
     practiceToolsState.timer = setInterval(ptPlayClick, 60000 / bpm);
     ptPlayClick();
     ptUpdateMetronomeUI();
@@ -1331,7 +1400,12 @@ function ptToggleMetronome() {
 }
 
 function ptChangeBpm(delta) {
-    practiceToolsState.bpm = Math.max(40, Math.min(208, (practiceToolsState.bpm || 90) + delta));
+    const mod = practiceToolsState.module;
+    const base = clampPracticeBpm(practiceToolsState.bpm || getModuleBpm(mod), mod);
+    const next = clampPracticeBpm(base + delta, mod);
+    practiceToolsState.bpm = next;
+    // 写回模块状态，模块自身的播放/节拍器也会跟着用这个速度
+    if (mod) setModuleBpm(mod, next);
     if (practiceToolsState.metronomeOn) { ptStopMetronome(false); ptStartMetronome(); }
     ptUpdateMetronomeUI();
 }
@@ -1352,7 +1426,7 @@ function ptUpdateMetronomeUI() {
         btn.textContent = practiceToolsState.metronomeOn ? '⏹ 节拍器' : '▶ 节拍器';
     }
     const bpmEl = document.getElementById('pt-bpm');
-    if (bpmEl) bpmEl.textContent = String(Math.round(practiceToolsState.bpm || 90));
+    if (bpmEl) bpmEl.textContent = String(Math.round(practiceToolsState.bpm || getModuleBpm(practiceToolsState.module)));
 }
 
 function renderPracticeTools() {
@@ -1376,19 +1450,23 @@ function renderPracticeTools() {
     if (practiceToolsState.module !== mod) {
         ptStopMetronome(false);
         practiceToolsState.module = mod;
-        practiceToolsState.bpm = (st.bpm || 90);
+        // 该模块的速度：单音/音程/和弦 65，节奏/旋律 45；同一模块内保留学生上次的调节
+        setModuleBpm(mod, getModuleBpm(mod));
+        practiceToolsState.bpm = getModuleBpm(mod);
     }
 
     const showA4 = mod === 'single' || mod === 'interval' || mod === 'chord' || mod === 'melody';
-    const showMet = mod === 'rhythm' || mod === 'melody';
+    // 六种题型都给节拍器（默认速度见 PRACTICE_BPM_DEFAULTS，学生可自行调节）
+    const showMet = true;
     let html = '<div class="hw-practice-tools">';
     if (showA4) html += '<button id="pt-a4-btn" class="hw-tool-btn hw-a4-btn" title="标准音 A4（440Hz，不计入播放次数）">A4</button>';
     if (showMet) {
         html += '<div class="hw-metronome-box">'
-            + '<button id="pt-met-btn" class="hw-tool-btn hw-metronome-btn" title="节拍器（等分点击，速度可调）">▶ 节拍器</button>'
+            + '<button id="pt-met-btn" class="hw-tool-btn hw-metronome-btn" title="节拍器（速度可调，题目播放跟随该速度）">▶ 节拍器</button>'
             + '<span class="hw-metro-bpm-wrap"><button class="hw-bpm-btn" data-pt-bpm="-5" title="减慢 5 BPM">−</button>'
             + '<span class="hw-metro-bpm" id="pt-bpm">' + Math.round(practiceToolsState.bpm) + '</span>'
             + '<button class="hw-bpm-btn" data-pt-bpm="5" title="加快 5 BPM">+</button></span>'
+            + '<span class="hw-metro-unit">BPM</span>'
             + '<span class="hw-metro-ts" id="pt-ts">等分</span>'
             + '</div>';
     }
@@ -1983,7 +2061,8 @@ function playChord() {
     if (!notes || notes.length === 0) return;
     chordAppState.isPlaying = true;
     ensureAudioReady().then(() => {
-        const duration = 1.5;
+        // 和弦用时值 = 2 拍，按该模块 BPM 换算（默认 65）
+        const duration = practiceBeatSeconds('chord') * 2;
         notes.forEach(note => {
             playNoteWithWebAudio(note, duration, 0.8);
         });
@@ -2002,8 +2081,10 @@ function playChordMelodic() {
     if (!notes || notes.length === 0) return;
     chordAppState.isPlaying = true;
     ensureAudioReady().then(() => {
-        const step = 500; // 每个音符间隔500ms
-        const duration = 1.5; // 每个音符持续1.5秒
+        // 逐音播放按该模块 BPM：每音 1 拍，间隔 1 拍（默认 65）
+        const beat = practiceBeatSeconds('chord');
+        const step = beat * 1000; // 每个音符间隔 1 拍
+        const duration = beat * 0.95; // 每个音符持续 0.95 拍，留出断开感
 
         // 使用 setTimeout 实现逐音播放
         notes.forEach((note, i) => {
@@ -4029,9 +4110,10 @@ function handleSingleRandomPlay() {
         key.classList.remove('active');
     });
 
-    // 播放声音（不出题时高亮，避免漏题）
+    // 播放声音（不出题时高亮，避免漏题）；时长按模块 BPM 换算（默认 65，2.5 拍）
+    const singleDur = practiceBeatSeconds('single') * 2.5;
     questionNotes.forEach(note => {
-        playNoteWithWebAudio(note, 2.5);
+        playNoteWithWebAudio(note, singleDur);
     });
 
     // 测试模式下不显示提示，避免泄露信息
@@ -4048,8 +4130,9 @@ function handleSingleRepeatPlay() {
     }
 
     ensureAudioReady();
+    const singleDur = practiceBeatSeconds('single') * 2.5;
     singleAppState.lastQuestion.forEach(note => {
-        playNoteWithWebAudio(note, 2.5);
+        playNoteWithWebAudio(note, singleDur);
     });
 }
 
@@ -4072,11 +4155,12 @@ function handleSingleMelodicPlay() {
         return getFrequency(a) - getFrequency(b);
     });
 
-    // 逐个播放，间隔 500ms（只出声，不高亮）
+    // 逐个播放，间隔 1 拍（只出声，不高亮），按模块 BPM（默认 65）
+    const singleBeat = practiceBeatSeconds('single');
     sortedNotes.forEach((note, index) => {
         setTimeout(() => {
-            playNoteWithWebAudio(note, 1.5);
-        }, index * 500);
+            playNoteWithWebAudio(note, singleBeat * 0.95);
+        }, index * singleBeat * 1000);
     });
 }
 
@@ -4301,9 +4385,10 @@ function handleIntervalRandomPlay() {
         });
     }
 
-    // 同时播放两个音符（音程）
+    // 同时播放两个音符（音程）；时长按模块 BPM 换算（默认 65，2.5 拍）
+    const intervalDur = practiceBeatSeconds('interval') * 2.5;
     questionNotes.forEach(note => {
-        playNoteWithWebAudio(note, 2.5);
+        playNoteWithWebAudio(note, intervalDur);
     });
 
     // 显示状态信息
@@ -4319,8 +4404,9 @@ function handleIntervalRepeatPlay() {
     }
 
     ensureAudioReady();
+    const intervalDur = practiceBeatSeconds('interval') * 2.5;
     intervalAppState.lastQuestion.forEach(note => {
-        playNoteWithWebAudio(note, 2.5);
+        playNoteWithWebAudio(note, intervalDur);
     });
 }
 
@@ -4338,11 +4424,12 @@ function handleIntervalMelodicPlay() {
         return getFrequency(a) - getFrequency(b);
     });
 
-    // 逐个播放，间隔 500ms（只出声，不高亮）
+    // 逐个播放，间隔 1 拍（只出声，不高亮），按模块 BPM（默认 65）
+    const intervalBeat = practiceBeatSeconds('interval');
     sortedNotes.forEach((note, index) => {
         setTimeout(() => {
-            playNoteWithWebAudio(note, 1.5);
-        }, index * 500);
+            playNoteWithWebAudio(note, intervalBeat * 0.95);
+        }, index * intervalBeat * 1000);
     });
 }
 
@@ -6804,6 +6891,7 @@ function initMelodyPage() {
 
     // 初始化时值按钮
     initMelodyDurationButtons();
+    updateMelodyQuickBar();
 
     // 控制按钮
     const randomPlayBtn = document.getElementById('random-play-btn-melody');
@@ -6845,6 +6933,7 @@ function initMelodyPage() {
         if (bpmLabel) bpmLabel.textContent = `节拍器 (${melodyAppState.bpm})`;
         // 同步到节拍器
         rhythmAppState.bpm = melodyAppState.bpm;
+        syncPracticeToolsBpm('melody', melodyAppState.bpm);
     });
 
     // 节拍器开关（复用节奏听辨的节拍器逻辑）
@@ -7247,8 +7336,8 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
         return Math.max(80, 30 + beats * 50);
     });
 
-    // 多行换行：每行固定 4 小节，超过自动换行
-    const measuresPerLine = 4;
+    // 多行换行：手机每行 4 小节；宽屏按容器宽度自动增加到 6~8 小节
+    const measuresPerLine = Math.max(4, Math.min(8, Math.round(((container.clientWidth || 400) - 40) / 150)));
     const lines = [];
     for (let i = 0; i < measures.length; i += measuresPerLine) {
         const row = [];
@@ -8144,6 +8233,172 @@ function addMelodyNote() {
     updateMelodyStatus(`已添加${label}，共${melodyAppState.inputNotes.length}个音符`);
 }
 
+/* ---------------- 旋律快速记写条（音名 + 升降号 + 八度 + 2/4/8/16 时值） ---------------- */
+const QE_DUR_MAP = { 2: 'h', 1: 'q', 0.5: '8', 0.25: '16' };
+
+function qeClampOctave(v) {
+    return Math.max(3, Math.min(5, Math.round(Number(v) || 4)));
+}
+
+function qePitchName(letter, acc, octave) {
+    const a = Number(acc) || 0;
+    return letter + (a > 0 ? '#' : a < 0 ? 'b' : '') + qeClampOctave(octave);
+}
+
+function melodyQuickBaseBeats() {
+    // 基础时值（不含附点）；三连音单列
+    return getNoteBeatsForDuration((melodyAppState.currentDuration || 'q').replace('.', ''), 0);
+}
+
+function melodyQuickBeats() {
+    return getNoteBeatsForDuration(melodyAppState.currentDuration, melodyAppState.currentDots || 0);
+}
+
+function syncMelodyDurationButtons(duration, dots) {
+    const wantDur = dots ? (duration + '.') : duration;
+    document.querySelectorAll('#melody-page .melody-duration-btn').forEach(b => {
+        const bd = parseFloat(b.dataset.dots || '0') || 0;
+        b.classList.toggle('active', b.dataset.duration === wantDur && bd === dots);
+    });
+}
+
+function updateMelodyQuickBar() {
+    const octEl = document.getElementById('melody-qe-octave');
+    if (octEl) octEl.textContent = String(melodyAppState.quickOctave || 4);
+    document.querySelectorAll('#melody-quick-entry .qe-acc').forEach(b => {
+        b.classList.toggle('active', Number(b.dataset.qeAcc) === (melodyAppState.quickAcc || 0));
+    });
+    const baseBeats = melodyQuickBaseBeats();
+    document.querySelectorAll('#melody-quick-entry .qe-dur').forEach(b => {
+        b.classList.toggle('active', Math.abs(Number(b.dataset.qeDur) - baseBeats) < 0.001);
+    });
+    const dotBtn = document.querySelector('#melody-quick-entry .qe-dot');
+    if (dotBtn) dotBtn.classList.toggle('active', !!(melodyAppState.currentDots) && melodyAppState.currentDuration !== 'triplet');
+    const tripletBtn = document.querySelector('#melody-quick-entry .qe-triplet');
+    if (tripletBtn) tripletBtn.classList.toggle('active', melodyAppState.currentDuration === 'triplet');
+    const restBtn = document.querySelector('#melody-quick-entry .qe-rest');
+    if (restBtn) restBtn.classList.toggle('active', !!melodyAppState.restModeOn);
+}
+
+// 点音名：按当前 八度 + 升降号 + 时值 直接加音（手机端不用找琴键）
+function melodyQuickNote(letter) {
+    if (melodyAppState.restModeOn) {
+        addMelodyNote(); // 休止模式：按当前时值/附点写休止符
+        updateMelodyQuickBar();
+        return;
+    }
+    const pitch = qePitchName(letter, melodyAppState.quickAcc || 0, melodyAppState.quickOctave || 4);
+    melodyAppState.currentPitch = pitch;
+    addMelodyNote();
+    melodyAppState.quickAcc = 0; // 升降号只作用于下一次输入
+    updateMelodyQuickBar();
+}
+
+function melodyQuickAcc(acc) {
+    melodyAppState.quickAcc = (melodyAppState.quickAcc === acc) ? 0 : acc;
+    updateMelodyQuickBar();
+}
+
+function melodyQuickOctave(delta) {
+    melodyAppState.quickOctave = qeClampOctave((melodyAppState.quickOctave || 4) + delta);
+    updateMelodyQuickBar();
+}
+
+function melodyQuickDur(beats) {
+    melodyAppState.currentDuration = QE_DUR_MAP[beats] || 'q';
+    syncMelodyDurationButtons(melodyAppState.currentDuration, melodyAppState.currentDots || 0);
+    if (melodyAppState.restModeOn) {
+        addMelodyNote(); // 休止模式：按时值插入休止符
+    }
+    updateMelodyQuickBar();
+    updateMelodyStatus('当前时值：' + (MELODY_DURATION_DESC[melodyAppState.currentDuration] || melodyAppState.currentDuration));
+}
+
+function melodyQuickDot() {
+    if (melodyAppState.currentDuration === 'triplet') melodyAppState.currentDuration = 'q';
+    melodyAppState.currentDots = (melodyAppState.currentDots ? 0 : 1);
+    syncMelodyDurationButtons(melodyAppState.currentDuration, melodyAppState.currentDots);
+    updateMelodyQuickBar();
+}
+
+function melodyQuickTriplet() {
+    if (melodyAppState.currentDuration === 'triplet') {
+        melodyAppState.currentDuration = 'q';
+    } else {
+        melodyAppState.currentDuration = 'triplet';
+    }
+    melodyAppState.currentDots = 0;
+    syncMelodyDurationButtons(melodyAppState.currentDuration, 0);
+    updateMelodyQuickBar();
+}
+
+function melodyQuickRest() {
+    setMelodyRestMode(!melodyAppState.restModeOn);
+    updateMelodyQuickBar();
+}
+
+
+/* 电脑键盘：A S D F G H J = C D E F G A B；1/2/3/4 = 2/4/8/16；← → 换八度；Backspace 删除 */
+function qeIsTypingTarget(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || '').toLowerCase();
+    return tag === 'input' || tag === 'textarea' || tag === 'select' || !!el.isContentEditable;
+}
+
+function qeActiveContext() {
+    const examBar = document.getElementById('exam-quick-entry');
+    if (examBar && examBar.offsetParent !== null) {
+        return {
+            add: examQuickNote, acc: examQuickAcc, octave: examQuickOctave,
+            dur: examQuickDur, undo: examQuickUndo,
+            dot: examQuickDot, triplet: examQuickTriplet
+        };
+    }
+    const melodyBar = document.getElementById('melody-quick-entry');
+    const melodyPage = document.getElementById('melody-page');
+    if (melodyBar && melodyBar.offsetParent !== null && melodyPage && melodyPage.classList.contains('active')) {
+        return {
+            add: melodyQuickNote, acc: melodyQuickAcc, octave: melodyQuickOctave,
+            dur: melodyQuickDur, undo: deleteLastMelodyNote,
+            dot: melodyQuickDot, triplet: melodyQuickTriplet, rest: melodyQuickRest
+        };
+    }
+    return null;
+}
+
+const QE_KEY_MAP = { a: 'C', s: 'D', d: 'E', f: 'F', g: 'G', h: 'A', j: 'B' };
+const QE_CODE_MAP = { KeyA: 'C', KeyS: 'D', KeyD: 'E', KeyF: 'F', KeyG: 'G', KeyH: 'A', KeyJ: 'B' };
+const QE_KEY_DUR = { 1: 2, 2: 1, 3: 0.5, 4: 0.25 };
+const QE_CODE_DUR = { Digit1: 2, Digit2: 1, Digit3: 0.5, Digit4: 0.25 };
+
+document.addEventListener('keydown', function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (qeIsTypingTarget(e.target)) return;
+    const ctx = qeActiveContext();
+    if (!ctx) return;
+    const key = String(e.key || '');
+    const code = String(e.code || '');
+    const lower = key.toLowerCase();
+    // 变音记号：#（Shift+3）升号，B 降号
+    if (key === '#' || (code === 'Digit3' && e.shiftKey)) { e.preventDefault(); if (ctx.acc) ctx.acc(1); return; }
+    if (code === 'KeyB' || (!e.shiftKey && lower === 'b')) { e.preventDefault(); if (ctx.acc) ctx.acc(-1); return; }
+    // 附点 / 三连音 / 休止
+    if (key === '.' || code === 'Period') { e.preventDefault(); if (ctx.dot) ctx.dot(); return; }
+    if (code === 'KeyT' || lower === 't') { e.preventDefault(); if (ctx.triplet) ctx.triplet(); return; }
+    if (code === 'KeyR' || lower === 'r') { e.preventDefault(); if (ctx.rest) ctx.rest(); return; }
+    // 优先用 e.code，避免中文输入法把字母键转成 Process
+    const noteLetter = QE_CODE_MAP[code] || QE_KEY_MAP[lower];
+    if (noteLetter) { e.preventDefault(); ctx.add(noteLetter); return; }
+    let durBeats;
+    if (Object.prototype.hasOwnProperty.call(QE_CODE_DUR, code)) durBeats = QE_CODE_DUR[code];
+    else if (Object.prototype.hasOwnProperty.call(QE_KEY_DUR, key)) durBeats = QE_KEY_DUR[key];
+    if (durBeats !== undefined) { e.preventDefault(); ctx.dur(durBeats); return; }
+    if (key === 'ArrowLeft' || code === 'ArrowLeft') { e.preventDefault(); ctx.octave(-1); return; }
+    if (key === 'ArrowRight' || code === 'ArrowRight') { e.preventDefault(); ctx.octave(1); return; }
+    if (key === 'Backspace' || code === 'Backspace') { e.preventDefault(); ctx.undo(); return; }
+});
+
+
 // 删除末音
 function deleteLastMelodyNote() {
     if (melodyAppState.inputNotes.length === 0) {
@@ -8519,7 +8774,7 @@ async function playSpecifiedMelody() {
 
 // 播放旋律序列
 async function playMelodySequence(melody) {
-    const bpm = melodyAppState.bpm || 90;
+    const bpm = getModuleBpm('melody');
     const beatDuration = 60 / bpm;
     const beatsPerMeasure = parseInt((melody.timeSignature || '4/4').split('/')[0]) || 4;
     let currentBeat = 0; // 当前累计拍
@@ -9166,6 +9421,7 @@ function initRhythmPage() {
             rhythmAppState.bpm = parseInt(e.target.value);
             const bpmDisplay = document.getElementById('bpm-display-rhythm');
             if (bpmDisplay) bpmDisplay.textContent = rhythmAppState.bpm;
+            syncPracticeToolsBpm('rhythm', rhythmAppState.bpm);
         });
     }
     if (resetBtn) resetBtn.addEventListener('click', captureRhythmPageScreenshot);
@@ -11010,7 +11266,7 @@ function getRhythmAccentVolume(beatPos, beatsPerMeasure, noteBeats) {
 
 // 播放节奏序列
 async function playRhythmSequence(rhythm) {
-    const bpm = rhythmAppState.bpm || 90;
+    const bpm = getModuleBpm('rhythm');
     const beatDuration = 60 / bpm; // 每拍的时长（秒）
 
     // 每小节拍数（用于强弱拍重音）
@@ -11342,7 +11598,7 @@ function toggleMetronome() {
 // 启动节拍器
 let metronomeInterval = null;
 function startMetronome() {
-    const bpm = rhythmAppState.bpm || 90;
+    const bpm = getModuleBpm('rhythm');
     const interval = 60000 / bpm; // 转换为毫秒
 
     console.log(`🥁 节拍器启动，BPM: ${bpm}, 间隔: ${interval}ms`);
@@ -14592,6 +14848,9 @@ const examState = {
     jumpToNextQ: false, rhythmTab: '1beat',
     melodyDuration: 'q', melodyDots: 0, melodyKeySig: 'none',
     melodyScaleType: 'major', melodyCurrentPitch: null,
+    melodyQuickAcc: 0, melodyQuickOctave: 4,
+    // 综合考试各题型族的播放速度（BPM）：单音/音程/和弦 65，节奏/旋律 45，可在播放面板调节
+    bpmByFamily: { pitch: 65, rhythm: 45, melody: 45 },
     examPaper: buildDefaultExamPaper()
 };
 
@@ -15860,10 +16119,60 @@ function _updateProgress(qIdx, pIdx) {
     }
 }
 
+const EXAM_BPM_DEFAULTS = { pitch: 65, rhythm: 45, melody: 45 };
+let examMetronomeTimer = null;
+
+function examBpmFamily(type) {
+    if (type === 'rhythm') return 'rhythm';
+    if (type === 'melody') return 'melody';
+    return 'pitch'; // single, interval-*, chord-*
+}
+
 function getBpmForType(type) {
-    if (type === 'rhythm') return 60;
-    if (type === 'melody') return 50;
-    return 55; // single, interval-*, chord-*
+    const fam = examBpmFamily(type);
+    const raw = examState.bpmByFamily && examState.bpmByFamily[fam];
+    return clampPracticeBpm(raw || EXAM_BPM_DEFAULTS[fam], fam === 'pitch' ? 'single' : fam);
+}
+
+function examCurrentQuestionType() {
+    const q = getExamQuestionAt(examState.currentQuestion || 1);
+    return q ? q.type : 'single';
+}
+
+// 播放面板里的速度显示：默认 65（单音/音程/和弦）或 45（节奏/旋律），学生可 −/+ 调节
+function updateExamBpmUI() {
+    const el = document.getElementById('exam-bpm-value');
+    if (el) el.textContent = String(getBpmForType(examCurrentQuestionType()));
+}
+
+function changeExamBpm(delta) {
+    const type = examCurrentQuestionType();
+    const fam = examBpmFamily(type);
+    const next = clampPracticeBpm(getBpmForType(type) + delta, fam === 'pitch' ? 'single' : fam);
+    examState.bpmByFamily[fam] = next;
+    if (examMetronomeTimer) startExamMetronome(); // 按新速度重新起拍
+    updateExamBpmUI();
+}
+
+function stopExamMetronome() {
+    if (examMetronomeTimer) { clearInterval(examMetronomeTimer); examMetronomeTimer = null; }
+    const btn = document.getElementById('exam-met-btn');
+    if (btn) { btn.classList.remove('active'); btn.textContent = '▶ 节拍器'; }
+}
+
+function startExamMetronome() {
+    stopExamMetronome();
+    try { ensureAudioReady(); } catch (e) { }
+    const bpm = getBpmForType(examCurrentQuestionType());
+    examMetronomeTimer = setInterval(() => { try { ptPlayClick(); } catch (e) { } }, 60000 / bpm);
+    try { ptPlayClick(); } catch (e) { }
+    const btn = document.getElementById('exam-met-btn');
+    if (btn) { btn.classList.add('active'); btn.textContent = '⏹ 节拍器'; }
+}
+
+function toggleExamMetronome() {
+    if (examMetronomeTimer) stopExamMetronome();
+    else startExamMetronome();
 }
 
 function buildPlaySequence() {
@@ -15871,23 +16180,23 @@ function buildPlaySequence() {
     return qs.map(q => {
         const meta = getExamTypeMeta(q.type);
         const name = meta ? meta.name : q.type;
-        const bpm = getBpmForType(q.type);
+        // 播放时实时读取当前速度，学生在播放面板里调节后，下一次播放立即生效
         let playFn;
         switch (q.type) {
             case 'single':
-                playFn = () => _playSingleOnce(q.data, bpm); break;
+                playFn = () => _playSingleOnce(q.data, getBpmForType(q.type)); break;
             case 'interval-pitch':
-                playFn = () => _playIntervalOnce(q.data, bpm); break;
+                playFn = () => _playIntervalOnce(q.data, getBpmForType(q.type)); break;
             case 'interval-quality':
-                playFn = () => _playIntervalOnce(q.data, bpm); break;
+                playFn = () => _playIntervalOnce(q.data, getBpmForType(q.type)); break;
             case 'chord-pitch':
-                playFn = () => _playChordOnce(q.data, bpm); break;
+                playFn = () => _playChordOnce(q.data, getBpmForType(q.type)); break;
             case 'chord-quality':
-                playFn = () => _playChordOnce(q.data, bpm); break;
+                playFn = () => _playChordOnce(q.data, getBpmForType(q.type)); break;
             case 'rhythm':
-                playFn = () => _playRhythmOnce(q.data, bpm); break;
+                playFn = () => _playRhythmOnce(q.data, getBpmForType(q.type)); break;
             case 'melody':
-                playFn = () => _playMelodyOnce(q.data, bpm); break;
+                playFn = () => _playMelodyOnce(q.data, getBpmForType(q.type)); break;
             default:
                 playFn = () => Promise.resolve();
         }
@@ -15899,6 +16208,7 @@ async function startExam() {
     // 防止重复点击「开始考试」导致题目重复生成、多遍播放交叉
     if (examState.isPlaying) return;
     examState.isPlaying = true;
+    stopExamMetronome();
     await ensureAudioReady();
     // 综合考试优先等采样钢琴加载完成（超时则用合成兜底，避免卡住考试）
     try { await waitForPianoSamples(2500); } catch (e) { }
@@ -15930,6 +16240,7 @@ async function startExam() {
     // Initialize answers and show answer sheet alongside playing controls
     initExamAnswers();
     showAnswerSheet();
+    updateExamBpmUI();
 
     await playExamSequence();
 
@@ -15937,6 +16248,7 @@ async function startExam() {
         _updateStatus('考试已终止');
         clearInterval(examState.elapsedTimer);
         examState.isPlaying = false;
+        stopExamMetronome();
         return;
     }
 
@@ -15960,6 +16272,9 @@ async function playExamSequence() {
         }
         examState.currentQIndex = qi;
         examState.currentQuestion = qi + 1;
+        // 切换题目后刷新速度显示（单音/音程/和弦 65，节奏/旋律 45）
+        updateExamBpmUI();
+        if (examMetronomeTimer) startExamMetronome();
         // Update answer sheet to show current question
         const navBar = document.getElementById('exam-nav-bar');
         const inputArea = document.getElementById('exam-input-area');
@@ -16026,37 +16341,43 @@ async function _playNoteDelay(note, dur) {
 }
 
 async function _playSingleOnce(notes, bpm) {
-    // 每遍之前给标准音 A4
-    await _playNoteDelay('A4', 1.5);
+    const beat = 60 / (bpm || getBpmForType('single'));
+    // 每遍之前给标准音 A4（2 拍）
+    await _playNoteDelay('A4', beat * 2);
     await examSleep(250);
-    // 延长每个音时长（2秒），相邻音间隔仅 0.25 秒
-    for (const n of notes) { playNoteWithWebAudio(n, 2.0, 0.8); await examSleep(2250); }
+    // 每个音 2.5 拍，间隔 0.25 秒，整体速度随 BPM
+    for (const n of notes) {
+        playNoteWithWebAudio(n, beat * 2.5, 0.8);
+        await examSleep(beat * 2.5 * 1000 + 250);
+    }
 }
 
 async function _playIntervalOnce(intervals, bpm) {
-    // 每遍之前给标准音 A4
-    await _playNoteDelay('A4', 1.5);
+    const beat = 60 / (bpm || getBpmForType('interval-pitch'));
+    // 每遍之前给标准音 A4（2 拍）
+    await _playNoteDelay('A4', beat * 2);
     await examSleep(250);
     for (const iv of intervals) {
-        playNoteWithWebAudio(iv.note1, 1.0, 0.8);
-        await examSleep(1250);  // 1秒音 + 0.25秒间隔
-        playNoteWithWebAudio(iv.note2, 1.0, 0.8);
-        await examSleep(1250);
+        playNoteWithWebAudio(iv.note1, beat * 1.2, 0.8);
+        await examSleep(beat * 1.2 * 1000 + 250);
+        playNoteWithWebAudio(iv.note2, beat * 1.2, 0.8);
+        await examSleep(beat * 1.2 * 1000 + 250);
     }
 }
 
 async function _playChordOnce(chords, bpm) {
-    // 每遍之前给标准音 A4
-    await _playNoteDelay('A4', 1.5);
+    const beat = 60 / (bpm || getBpmForType('chord-pitch'));
+    // 每遍之前给标准音 A4（2 拍）
+    await _playNoteDelay('A4', beat * 2);
     await examSleep(250);
-    // 和弦各音同时发声，持续2秒，相邻和弦间隔仅 0.25 秒
+    // 和弦各音同时发声，持续 2 拍，整体速度随 BPM
     for (const c of chords) {
-        c.notes.forEach(n => playNoteWithWebAudio(n, 2.0, 0.8));
-        await examSleep(2250);
+        c.notes.forEach(n => playNoteWithWebAudio(n, beat * 2, 0.8));
+        await examSleep(beat * 2 * 1000 + 250);
         // 七和弦：随后播放解决三和弦（功能进行）
         if (c.resolution && c.resolution.notes) {
-            c.resolution.notes.forEach(n => playNoteWithWebAudio(n, 2.0, 0.8));
-            await examSleep(2250);
+            c.resolution.notes.forEach(n => playNoteWithWebAudio(n, beat * 2, 0.8));
+            await examSleep(beat * 2 * 1000 + 250);
         }
     }
 }
@@ -16186,6 +16507,7 @@ function switchExamQuestion(qIdx) {
 function renderExamQuestion(qIdx) {
     const q = getExamQuestionAt(qIdx);
     if (!q) return;
+    updateExamBpmUI();
     const meta = getExamTypeMeta(q.type);
     const qName = meta ? meta.name : '';
     const qTotal = getExamItemScore(q);
@@ -16965,7 +17287,8 @@ function renderSharedPiano(container, options) {
     blackNotes.forEach(note => {
         const key = document.createElement('div');
         key.className = 'black-key' + (selectedNotes.has(note.note) ? ' active' : '');
-        key.innerHTML = note.display;
+        // 与其他模块的琴键保持一致：黑键音名也放在 .note-name 里（字号/颜色由同一套 CSS 控制）
+        key.innerHTML = `<span class="note-name">${note.display}</span>`;
         key.dataset.note = note.note;
         key.addEventListener('click', () => onNotePress(note.note));
         piano.appendChild(key);
@@ -17176,6 +17499,29 @@ function renderExamMelodyInput(qIdx) {
     });
     html += '</div></div>';
 
+    // 快速记写条：音名 + 升降号 + 八度 + 2/4/8/16 时值（浮于钢琴上方）
+    html += '<div class="qe-bar" id="exam-quick-entry">'
+        + '<div class="qe-row"><span class="qe-label">音名</span>'
+        + ['C', 'D', 'E', 'F', 'G', 'A', 'B'].map(l =>
+            `<button class="qe-btn qe-note" onclick="examQuickNote('${l}')">${l}</button>`).join('')
+        + '<button class="qe-btn qe-acc" data-qe-acc="1" onclick="examQuickAcc(1)" title="升号（下一次输入生效）">♯</button>'
+        + '<button class="qe-btn qe-acc" data-qe-acc="-1" onclick="examQuickAcc(-1)" title="降号（下一次输入生效）">♭</button>'
+        + '<button class="qe-btn qe-oct" onclick="examQuickOctave(-1)" title="降八度">◀</button>'
+        + '<span class="qe-oct-display" id="exam-qe-octave">4</span>'
+        + '<button class="qe-btn qe-oct" onclick="examQuickOctave(1)" title="升八度">▶</button>'
+        + '</div>'
+        + '<div class="qe-row"><span class="qe-label">时值</span>'
+        + '<button class="qe-btn qe-dur" data-qe-dur="2" onclick="examQuickDur(2)" title="二分音符">2</button>'
+        + '<button class="qe-btn qe-dur" data-qe-dur="1" onclick="examQuickDur(1)" title="四分音符">4</button>'
+        + '<button class="qe-btn qe-dur" data-qe-dur="0.5" onclick="examQuickDur(0.5)" title="八分音符">8</button>'
+        + '<button class="qe-btn qe-dur" data-qe-dur="0.25" onclick="examQuickDur(0.25)" title="十六分音符">16</button>'
+        + '<button class="qe-btn qe-dot" onclick="examQuickDot()" title="附点（与 2/4/8/16 组合，如 4 + · = 附点四分）">·</button>'
+        + '<button class="qe-btn qe-triplet" onclick="examQuickTriplet()" title="三连音（每音 1/3 拍，连点三次为一组）">三连</button>'
+        + '<button class="qe-btn qe-undo" onclick="examQuickUndo()" title="删除末音">⌫</button>'
+        + '</div>'
+        + '<div class="qe-hint">点音名直接加音；键盘 A S D F G H J · 1-4 时值 · . 附点 · T 三连 · #/B 升降 · ←→ 八度 · Backspace 删除</div>'
+        + '</div>';
+
     // Piano keyboard（复用其他版块的通用琴键）
     html += '<div id="exam-piano-container"></div>';
 
@@ -17187,6 +17533,91 @@ function renderExamMelodyInput(qIdx) {
         if (examState.melodyCurrentPitch) selectedNotes.add(examState.melodyCurrentPitch);
         renderSharedPiano(pianoContainer, { onNotePress: (n) => handleExamMelodyPiano(n), selectedNotes, pianoId: 'exam-melody-piano' });
     }
+    updateExamQuickBar();
+}
+
+/* ---------------- 综合考试旋律：快速记写条 ---------------- */
+function examQuickBaseBeats() {
+    return getNoteBeatsForDuration((examState.melodyDuration || 'q').replace('.', ''), 0);
+}
+
+function examQuickBeats() {
+    return getNoteBeatsForDuration(examState.melodyDuration || 'q', examState.melodyDots || 0);
+}
+
+function updateExamQuickBar() {
+    const octEl = document.getElementById('exam-qe-octave');
+    if (octEl) octEl.textContent = String(examState.melodyQuickOctave || 4);
+    document.querySelectorAll('#exam-quick-entry .qe-acc').forEach(b => {
+        b.classList.toggle('active', Number(b.dataset.qeAcc) === (examState.melodyQuickAcc || 0));
+    });
+    const baseBeats = examQuickBaseBeats();
+    document.querySelectorAll('#exam-quick-entry .qe-dur').forEach(b => {
+        b.classList.toggle('active', Math.abs(Number(b.dataset.qeDur) - baseBeats) < 0.001);
+    });
+    const dotBtn = document.querySelector('#exam-quick-entry .qe-dot');
+    if (dotBtn) dotBtn.classList.toggle('active', !!(examState.melodyDots) && examState.melodyDuration !== 'triplet');
+    const tripletBtn = document.querySelector('#exam-quick-entry .qe-triplet');
+    if (tripletBtn) tripletBtn.classList.toggle('active', examState.melodyDuration === 'triplet');
+}
+
+function examQuickNote(letter) {
+    const pitch = qePitchName(letter, examState.melodyQuickAcc || 0, examState.melodyQuickOctave || 4);
+    examState.melodyCurrentPitch = pitch;
+    handleExamMelodyPiano(pitch);
+    examState.melodyQuickAcc = 0; // 升降号只作用于下一次输入
+    updateExamQuickBar();
+}
+
+function examQuickAcc(acc) {
+    examState.melodyQuickAcc = (examState.melodyQuickAcc === acc) ? 0 : acc;
+    updateExamQuickBar();
+}
+
+function examQuickOctave(delta) {
+    examState.melodyQuickOctave = qeClampOctave((examState.melodyQuickOctave || 4) + delta);
+    updateExamQuickBar();
+}
+
+function examQuickDur(beats) {
+    const map = { 2: 'h', 1: 'q', 0.5: '8', 0.25: '16' };
+    const dots = examState.melodyDuration === 'triplet' ? 0 : (examState.melodyDots || 0);
+    setExamMelodyDuration(map[beats] || 'q', dots);
+}
+
+function examQuickDot() {
+    let base = examState.melodyDuration || 'q';
+    if (base === 'triplet') base = 'q';
+    const dots = examState.melodyDots ? 0 : 1;
+    setExamMelodyDuration(base, dots);
+}
+
+function examQuickTriplet() {
+    const cur = examState.melodyDuration || 'q';
+    if (cur === 'triplet') setExamMelodyDuration('q', 0);
+    else setExamMelodyDuration('triplet', 0);
+}
+
+function examQuickUndo() {
+    const qIdx = examState.currentQuestion;
+    const ans = getExamAnswerAt(qIdx);
+    if (!ans || !Array.isArray(ans.bars)) return;
+    // 从最后一个小节往前找最后一个音（快速记写按顺序录入，撤销即回退最近输入）
+    let mi = -1;
+    let target = null;
+    for (let i = ans.bars.length - 1; i >= 0; i--) {
+        if (ans.bars[i] && ans.bars[i].length) {
+            mi = i;
+            target = ans.bars[i][ans.bars[i].length - 1];
+            break;
+        }
+    }
+    if (!target || mi < 0) return;
+    ans.bars[mi] = ans.bars[mi].filter(n => n !== target);
+    examState.selectedMeasure = mi;
+    examState.selectedBeat = target.startBeat || 0;
+    renderExamStaffSVG(qIdx);
+    renderExamInputArea(qIdx);
 }
 
 function setExamMelodyDuration(duration, dots) {
@@ -17442,6 +17873,7 @@ function submitExamAnswers() {
     examState.stopRequested = true;
     examState.skipRequested = true;
     examState.jumpToNextQ = false;
+    stopExamMetronome();
     clearInterval(examState.elapsedTimer);
     const playingSec = document.getElementById('exam-playing-section');
     if (playingSec) playingSec.style.display = 'none';
@@ -17716,7 +18148,8 @@ function resetExamToSetup() {
     examState.selectedBeat = -1;
     examState.isPlaying = false;
     clearInterval(examState.elapsedTimer);
-    const setupSec = document.getElementById('exam-setup-section');
+    stopExamMetronome();
+    examState.bpmByFamily = { pitch: 65, rhythm: 45, melody: 45 };
     const playingSec = document.getElementById('exam-playing-section');
     const answeringSec = document.getElementById('exam-answering-section');
     const resultSec = document.getElementById('exam-result-section');

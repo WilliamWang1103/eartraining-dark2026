@@ -971,9 +971,9 @@
                                         <label for="rhythm-bpm" style="font-size:12px;margin-bottom:6px;">节拍器
                                             (BPM)</label>
                                         <div style="display:flex;align-items:center;gap:8px;">
-                                            <input id="rhythm-bpm" type="range" min="40" max="200" value="66"
+                                            <input id="rhythm-bpm" type="range" min="40" max="200" value="45"
                                                 style="flex:1;">
-                                            <div id="bpm-display-rhythm" style="width:48px;text-align:center;">72</div>
+                                            <div id="bpm-display-rhythm" style="width:48px;text-align:center;">45</div>
                                         </div>
                                     </div>
 
@@ -1273,11 +1273,11 @@
                         <div class="melody-params-section"
                             style="display:flex;gap:6px;align-items:flex-end;flex-wrap:nowrap;">
                             <div class="param-group" style="flex:1;min-width:80px;">
-                                <label for="melody-bpm" style="font-size:12px;margin-bottom:4px;">节拍器 (72)</label>
+                                <label for="melody-bpm" style="font-size:12px;margin-bottom:4px;">节拍器 (45)</label>
                                 <div style="display:flex;align-items:center;gap:3px;">
-                                    <input id="melody-bpm" type="range" min="40" max="104" value="72" style="flex:1;">
+                                    <input id="melody-bpm" type="range" min="40" max="104" value="45" style="flex:1;">
                                     <div id="bpm-display-melody"
-                                        style="width:22px;text-align:center;font-size:11px;min-width:22px;">72</div>
+                                        style="width:22px;text-align:center;font-size:11px;min-width:22px;">45</div>
                                 </div>
                             </div>
                             <div style="display:flex;align-items:flex-end;padding-bottom:4px;flex-shrink:0;">
@@ -1372,6 +1372,37 @@
                                     <option value="6/8">6/8</option>
                                 </select>
                             </div>
+                        </div>
+
+                        <!-- 快速记写条：音名 + 升降号 + 八度 + 2/4/8/16 时值（浮于钢琴上方） -->
+                        <div class="qe-bar" id="melody-quick-entry">
+                            <div class="qe-row">
+                                <span class="qe-label">音名</span>
+                                <button class="qe-btn qe-note" onclick="melodyQuickNote('C')">C</button>
+                                <button class="qe-btn qe-note" onclick="melodyQuickNote('D')">D</button>
+                                <button class="qe-btn qe-note" onclick="melodyQuickNote('E')">E</button>
+                                <button class="qe-btn qe-note" onclick="melodyQuickNote('F')">F</button>
+                                <button class="qe-btn qe-note" onclick="melodyQuickNote('G')">G</button>
+                                <button class="qe-btn qe-note" onclick="melodyQuickNote('A')">A</button>
+                                <button class="qe-btn qe-note" onclick="melodyQuickNote('B')">B</button>
+                                <button class="qe-btn qe-acc" data-qe-acc="1" onclick="melodyQuickAcc(1)" title="升号（下一次输入生效）">♯</button>
+                                <button class="qe-btn qe-acc" data-qe-acc="-1" onclick="melodyQuickAcc(-1)" title="降号（下一次输入生效）">♭</button>
+                                <button class="qe-btn qe-oct" onclick="melodyQuickOctave(-1)" title="降八度">◀</button>
+                                <span class="qe-oct-display" id="melody-qe-octave">4</span>
+                                <button class="qe-btn qe-oct" onclick="melodyQuickOctave(1)" title="升八度">▶</button>
+                            </div>
+                            <div class="qe-row">
+                                <span class="qe-label">时值</span>
+                                <button class="qe-btn qe-dur" data-qe-dur="2" onclick="melodyQuickDur(2)" title="二分音符">2</button>
+                                <button class="qe-btn qe-dur active" data-qe-dur="1" onclick="melodyQuickDur(1)" title="四分音符">4</button>
+                                <button class="qe-btn qe-dur" data-qe-dur="0.5" onclick="melodyQuickDur(0.5)" title="八分音符">8</button>
+                                <button class="qe-btn qe-dur" data-qe-dur="0.25" onclick="melodyQuickDur(0.25)" title="十六分音符">16</button>
+                                <button class="qe-btn qe-dot" onclick="melodyQuickDot()" title="附点（与 2/4/8/16 组合，如 4 + · = 附点四分）">·</button>
+                                <button class="qe-btn qe-triplet" onclick="melodyQuickTriplet()" title="三连音（每音 1/3 拍，连点三次为一组）">三连</button>
+                                <button class="qe-btn qe-rest" onclick="melodyQuickRest()" title="休止：点亮后点时值或音名，输入对应休止符">休止</button>
+                                <button class="qe-btn qe-undo" onclick="deleteLastMelodyNote()" title="删除末音">⌫</button>
+                            </div>
+                            <div class="qe-hint">点音名直接加音；键盘 A S D F G H J · 1-4 时值 · . 附点 · T 三连 · R 休止 · #/B 升降 · ←→ 八度 · Backspace 删除</div>
                         </div>
 
                         <!-- 钢琴键盘 -->
@@ -1653,6 +1684,14 @@
                             </div>
                             <div class="exam-question-name" id="exam-question-name">单音听辨</div>
                             <div class="exam-status" id="exam-status">准备播放...</div>
+                            <div class="exam-bpm-row" title="播放速度：单音/音程/和弦默认 65，节奏/旋律默认 45">
+                                <span class="exam-bpm-label">练习速度</span>
+                                <button class="hw-bpm-btn" onclick="changeExamBpm(-5)" title="减慢 5 BPM">−</button>
+                                <span id="exam-bpm-value">65</span>
+                                <button class="hw-bpm-btn" onclick="changeExamBpm(5)" title="加快 5 BPM">+</button>
+                                <span class="hw-metro-unit">BPM</span>
+                                <button id="exam-met-btn" class="hw-tool-btn hw-metronome-btn" onclick="toggleExamMetronome()" title="节拍器（速度可调）">▶ 节拍器</button>
+                            </div>
                             <div class="exam-progress-bar">
                                 <div class="exam-progress-fill" id="exam-progress-fill"></div>
                             </div>

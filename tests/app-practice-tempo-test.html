@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>app-practice-tempo-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <script src="../app.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+
+            try {
+                // ---------- 1. 默认速度 ----------
+                ok(PRACTICE_BPM_DEFAULTS.single === 65, '单音默认 65 BPM');
+                ok(PRACTICE_BPM_DEFAULTS.interval === 65, '音程默认 65 BPM');
+                ok(PRACTICE_BPM_DEFAULTS.chord === 65, '和弦默认 65 BPM');
+                ok(PRACTICE_BPM_DEFAULTS.rhythm === 45, '节奏默认 45 BPM');
+                ok(PRACTICE_BPM_DEFAULTS.melody === 45, '旋律默认 45 BPM');
+
+                ['single', 'interval', 'chord'].forEach(m => {
+                    ok(getModuleBpm(m) === 65, m + ' 模块读取默认 65 BPM (got ' + getModuleBpm(m) + ')');
+                });
+                ['rhythm', 'melody'].forEach(m => {
+                    ok(getModuleBpm(m) === 45, m + ' 模块读取默认 45 BPM (got ' + getModuleBpm(m) + ')');
+                });
+
+                // ---------- 2. 调节与上下限 ----------
+                setModuleBpm('single', 10);
+                ok(singleAppState.bpm === 40, '单音速度下限 40 (got ' + singleAppState.bpm + ')');
+                setModuleBpm('single', 999);
+                ok(singleAppState.bpm === 208, '单音速度上限 208 (got ' + singleAppState.bpm + ')');
+                setModuleBpm('single', 70);
+                ok(singleAppState.bpm === 70, '单音速度可调到 70 (got ' + singleAppState.bpm + ')');
+                setModuleBpm('single', 65);
+
+                // 旋律与节奏自带节拍器共用速度
+                setModuleBpm('melody', 50);
+                ok(melodyAppState.bpm === 50 && rhythmAppState.bpm === 50,
+                    '旋律调速同步到节奏节拍器 (' + melodyAppState.bpm + '/' + rhythmAppState.bpm + ')');
+                setModuleBpm('melody', 45);
+                setModuleBpm('rhythm', 45);
+
+                // ---------- 3. 综合考试默认速度 ----------
+                ok(getBpmForType('single') === 65, '考试单音默认 65');
+                ok(getBpmForType('interval-pitch') === 65, '考试音程默认 65');
+                ok(getBpmForType('interval-quality') === 65, '考试音程性质默认 65');
+                ok(getBpmForType('chord-pitch') === 65, '考试和弦默认 65');
+                ok(getBpmForType('chord-quality') === 65, '考试和弦性质默认 65');
+                ok(getBpmForType('rhythm') === 45, '考试节奏默认 45');
+                ok(getBpmForType('melody') === 45, '考试旋律默认 45');
+
+                // ---------- 4. 考试播放面板：显示 / −+ / 按题型切换 ----------
+                const bpmEl = document.createElement('span');
+                bpmEl.id = 'exam-bpm-value';
+                document.body.appendChild(bpmEl);
+                examState.questions = [
+                    { type: 'single' }, { type: 'rhythm' }, { type: 'melody' }, { type: 'chord-quality' }
+                ];
+                examState.currentQuestion = 1;
+                updateExamBpmUI();
+                ok(bpmEl.textContent === '65', '考试面板显示单音默认 65 (got ' + bpmEl.textContent + ')');
+                changeExamBpm(5);
+                ok(getBpmForType('single') === 70, '考试面板 +5 后单音为 70');
+                ok(bpmEl.textContent === '70', '考试面板数字同步为 70 (got ' + bpmEl.textContent + ')');
+                for (let i = 0; i < 20; i++) changeExamBpm(-5);
+                ok(getBpmForType('single') === 40, '考试速度下限 40 (got ' + getBpmForType('single') + ')');
+                for (let i = 0; i < 40; i++) changeExamBpm(5);
+                ok(getBpmForType('single') === 208, '考试速度上限 208 (got ' + getBpmForType('single') + ')');
+
+                examState.currentQuestion = 2;
+                updateExamBpmUI();
+                ok(bpmEl.textContent === '45', '考试切到节奏题显示 45 (got ' + bpmEl.textContent + ')');
+                changeExamBpm(-5);
+                ok(getBpmForType('rhythm') === 40, '考试节奏可调到 40 (got ' + getBpmForType('rhythm') + ')');
+                examState.currentQuestion = 3;
+                updateExamBpmUI();
+                ok(bpmEl.textContent === '45', '考试切到旋律题仍显示 45 (got ' + bpmEl.textContent + ')');
+                examState.currentQuestion = 4;
+                examState.bpmByFamily.pitch = 65;
+                updateExamBpmUI();
+                ok(bpmEl.textContent === '65', '考试切到和弦题显示 65 (got ' + bpmEl.textContent + ')');
+
+                // ---------- 5. 测试模式浮动工具栏：六种题型都有节拍器 ----------
+                function makePage(id) {
+                    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+                    let p = document.getElementById(id);
+                    if (!p) {
+                        p = document.createElement('div');
+                        p.id = id;
+                        p.className = 'page';
+                        document.body.appendChild(p);
+                    }
+                    p.classList.add('active');
+                    return p;
+                }
+
+                makePage('single-page');
+                singleAppState.currentMode = 'test';
+                renderPracticeTools();
+                const fab = document.getElementById('practice-tools-fab');
+                ok(!!document.getElementById('pt-met-btn'), '单音测试模式显示节拍器按钮');
+                ok(!!document.getElementById('pt-a4-btn'), '单音测试模式保留 A4');
+                ok(!!fab && /BPM/.test(fab.textContent), '节拍器旁显示 BPM 单位');
+                ok(document.getElementById('pt-bpm').textContent === '65',
+                    '单音测试模式默认 65 BPM (got ' + document.getElementById('pt-bpm').textContent + ')');
+                document.querySelector('#practice-tools-fab [data-pt-bpm="5"]').click();
+                ok(document.getElementById('pt-bpm').textContent === '70', '工具栏 +5 调到 70');
+                ok(singleAppState.bpm === 70, '工具栏调速写回模块状态 (got ' + singleAppState.bpm + ')');
+
+                makePage('rhythm-page');
+                singleAppState.currentMode = 'practice';
+                rhythmAppState.currentMode = 'test';
+                renderPracticeTools();
+                ok(document.getElementById('pt-bpm').textContent === '45',
+                    '节奏测试模式默认 45 BPM (got ' + document.getElementById('pt-bpm').textContent + ')');
+                ok(!document.getElementById('pt-a4-btn'), '节奏测试模式不显示 A4');
+                document.querySelector('#practice-tools-fab [data-pt-bpm="-5"]').click();
+                ok(rhythmAppState.bpm === 40, '节奏工具栏 −5 写回 rhythmAppState (got ' + rhythmAppState.bpm + ')');
+
+                makePage('melody-page');
+                rhythmAppState.currentMode = 'practice';
+                melodyAppState.currentMode = 'test';
+                renderPracticeTools();
+                ok(document.getElementById('pt-bpm').textContent === '45',
+                    '旋律测试模式默认 45 BPM (got ' + document.getElementById('pt-bpm').textContent + ')');
+                ok(!!document.getElementById('pt-a4-btn'), '旋律测试模式保留 A4');
+
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>
+

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>quick-entry-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="homework-app"></div>
+
+    <script>
+        window.isTeacherUser = function () { return true; };
+        window.getSavedUserInfo = function () {
+            return { school: '测试学校', majorClass: '任课教师', name: '测试教师' };
+        };
+    </script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script src="../homework.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            let prevBank = null;
+            try {
+                const T = window.HomeworkAppTest;
+
+                // 动态创建旋律页，避免 app.js 初始化时加载整套旋律模块
+                const melodyPage = document.createElement('div');
+                melodyPage.id = 'melody-page';
+                melodyPage.className = 'page active';
+                melodyPage.innerHTML = '<div class="qe-bar" id="melody-quick-entry"></div>';
+                document.body.appendChild(melodyPage);
+
+                // ---------- 1. 旋律模块：音名快捷输入 / 八度 / 升降号 / 时值 ----------
+                melodyAppState.inputNotes = [];
+                melodyAppState.quickAcc = 0;
+                melodyAppState.quickOctave = 4;
+                melodyQuickDur(1);
+                melodyQuickNote('C');
+                ok(melodyAppState.inputNotes.length === 1, '旋律：点 C 直接加 1 个音');
+                ok(melodyAppState.inputNotes[0].pitch === 'C4',
+                    '旋律：默认八度 4 得到 C4 (got ' + melodyAppState.inputNotes[0].pitch + ')');
+                ok(melodyAppState.inputNotes[0].duration === 'q', '旋律：默认时值四分');
+
+                melodyQuickOctave(1);
+                ok(melodyAppState.quickOctave === 5, '旋律：▶ 升到八度 5');
+                melodyQuickAcc(1);
+                melodyQuickNote('D');
+                ok(melodyAppState.inputNotes[1].pitch === 'D#5',
+                    '旋律：♯ + D + 八度 5 得到 D#5 (got ' + melodyAppState.inputNotes[1].pitch + ')');
+                ok(melodyAppState.quickAcc === 0, '旋律：升降号只作用于下一次输入');
+
+                melodyQuickDur(2);
+                melodyQuickNote('E');
+                ok(melodyAppState.inputNotes[2].pitch === 'E5' && melodyAppState.inputNotes[2].duration === 'h',
+                    '旋律：二分音符 + E5 正确');
+                deleteLastMelodyNote();
+                ok(melodyAppState.inputNotes.length === 2, '旋律：⌫ 删除末音');
+
+                // 附点 / 三连音 / 休止
+                melodyQuickDur(1);
+                melodyQuickDot();
+                melodyQuickNote('C');
+                ok(melodyAppState.inputNotes[2].dots === 1 && melodyAppState.inputNotes[2].duration === 'q',
+                    '旋律：4 + · = 附点四分');
+                melodyQuickDot();
+                melodyQuickTriplet();
+                melodyQuickNote('D');
+                ok(melodyAppState.inputNotes[3].duration === 'triplet', '旋律：三连音写入 triplet');
+                melodyQuickTriplet();
+                melodyQuickRest();
+                melodyQuickDur(0.5);
+                ok(melodyAppState.inputNotes[4] && melodyAppState.inputNotes[4].rest === true
+                    && melodyAppState.inputNotes[4].duration === '8',
+                    '旋律：休止 + 8 分 = 八分休止');
+                ok(melodyAppState.restModeOn === false, '旋律：休止写完后自动关闭');
+
+                // ---------- 2. 综合考试：快速记写条 ----------
+                examState.questions = [{ type: 'melody', count: 2 }];
+                examState.answers = [{ timeSig: '2/4', bars: [[], []] }];
+                examState.currentQuestion = 1;
+                examState.selectedMeasure = 0;
+                examState.selectedBeat = 0;
+                examState.melodyDuration = 'q';
+                examState.melodyDots = 0;
+                examState.melodyQuickAcc = 0;
+                examState.melodyQuickOctave = 4;
+
+                examQuickNote('E');
+                const getBars = () => examState.answers[0].bars;
+                ok(getBars()[0].length === 1 && getBars()[0][0].pitch === 'E4',
+                    '考试：点 E 直接写 E4 (got ' + (getBars()[0][0] && getBars()[0][0].pitch) + ')');
+                examQuickAcc(1);
+                examQuickNote('F');
+                ok(getBars()[0].length === 2 && getBars()[0][1].pitch === 'F#4',
+                    '考试：♯ + F 得到 F#4 (got ' + (getBars()[0][1] && getBars()[0][1].pitch) + ')');
+                examQuickDur(2);
+                examQuickNote('G');
+                ok(examState.melodyDuration === 'h' && getBars()[1][0] && getBars()[1][0].duration === 'h',
+                    '考试：二分音符写入第 2 小节');
+                examQuickUndo();
+                ok(getBars()[1].length === 0, '考试：⌫ 删除末音');
+
+                // 附点 / 三连音
+                examState.answers[0].bars = [[], []];
+                examState.selectedMeasure = 0;
+                examState.selectedBeat = 0;
+                examState.melodyDuration = 'q';
+                examState.melodyDots = 0;
+                examQuickDot();
+                examQuickNote('A');
+                ok(getBars()[0][0] && getBars()[0][0].dots === 1 && getBars()[0][0].duration === 'q',
+                    '考试：4 + · = 附点四分');
+                examQuickDot();
+                examQuickTriplet();
+                examQuickNote('B');
+                ok(getBars()[0][1] && getBars()[0][1].duration === 'triplet', '考试：三连音写入 triplet');
+                examQuickTriplet();
+
+                // ---------- 3. 作业：旋律快速记写条 ----------
+                const ctx = '测试学校|测试班';
+                const bank = { contexts: {} };
+                bank.contexts[ctx] = { questions: {}, updatedAt: 1 };
+                bank.contexts[ctx].questions['A1::melody'] = {
+                    xml: T.demoXml(0, 'melody'), fileName: 'demo.musicxml', updatedAt: 1
+                };
+                prevBank = localStorage.getItem('listening_hw_bank_v1');
+                localStorage.setItem('listening_hw_bank_v1', JSON.stringify(bank));
+                localStorage.setItem('listening_hw_teacher_class_v1', '测试班');
+
+                // app.js 自带 isTeacherUser / getSavedUserInfo，会覆盖前面的桩；open 之前重新设置
+                window.isTeacherUser = function () { return true; };
+                window.getSavedUserInfo = function () {
+                    return { school: '测试学校', majorClass: '任课教师', name: '测试教师' };
+                };
+                window.HomeworkApp.open('A1');
+                window.HomeworkApp.selectQuestion(5);
+
+                const quick = document.getElementById('hw-quick-entry');
+                ok(!!quick, '作业：旋律题生成快速记写条');
+                ok(quick && quick.querySelectorAll('.qe-note').length === 7, '作业：7 个音名按钮');
+                ok(quick && quick.querySelectorAll('.qe-dur').length === 4, '作业：4 个时值按钮');
+                const st = T.getAnswerState('A1', 'melody');
+                ok(st && Array.isArray(st.notes) && st.notes.length === 0, '作业：初始为空');
+
+                // 点 C（默认八度 4 / 四分）
+                quick.querySelectorAll('.qe-note')[0].click();
+                ok(st.notes.length === 1 && st.notes[0].midi === 60,
+                    '作业：点 C 写入 C4（MIDI 60）(got ' + (st.notes[0] && st.notes[0].midi) + ')');
+                ok(document.getElementById('hw-qe-octave').textContent === '4', '作业：八度显示 4');
+
+                // ▶ 升八度 + ♯ + D
+                quick.querySelectorAll('.qe-oct')[1].click();
+                ok(document.getElementById('hw-qe-octave').textContent === '5', '作业：▶ 升到八度 5');
+                quick.querySelector('[data-qe-acc="1"]').click();
+                quick.querySelectorAll('.qe-note')[1].click(); // D
+                ok(st.notes.length === 2 && st.notes[1].midi === 75,
+                    '作业：♯ + D + 八度 5 得到 D#5（MIDI 75）(got ' + (st.notes[1] && st.notes[1].midi) + ')');
+
+                // 8 分音符 + E
+                quick.querySelector('[data-qe-dur="0.5"]').click();
+                quick.querySelectorAll('.qe-note')[2].click(); // E
+                ok(st.notes.length === 3 && Math.abs(st.notes[2].durBeats - 0.5) < 0.001,
+                    '作业：8 分音符按钮写入 0.5 拍 (got ' + (st.notes[2] && st.notes[2].durBeats) + ')');
+
+                // 电脑键盘：A = C（当前八度 5），Backspace 撤销
+                document.getElementById('melody-page').classList.remove('active');
+                const beforeKb = st.notes.length;
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+                ok(st.notes.length === beforeKb + 1 && st.notes[st.notes.length - 1].midi === 72,
+                    '作业：键盘 A 写入 C5（MIDI 72）(got ' + (st.notes[st.notes.length - 1] && st.notes[st.notes.length - 1].midi) + ')');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+                ok(st.notes.length === beforeKb, '作业：键盘 Backspace 撤销');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+                ok(document.getElementById('hw-qe-octave').textContent === '4', '作业：键盘 ← 降八度');
+
+                // 附点 / 三连音 / 休止
+                const lastNote = () => st.notes[st.notes.length - 1];
+                quick.querySelector('[data-qe-dur="1"]').click();
+                quick.querySelector('.qe-dot').click();
+                quick.querySelectorAll('.qe-note')[2].click(); // E
+                ok(Math.abs(lastNote().durBeats - 1.5) < 0.001, '作业：4 + · = 附点四分 (1.5 拍)');
+                quick.querySelector('.qe-dot').click();
+                quick.querySelector('.qe-triplet').click();
+                quick.querySelectorAll('.qe-note')[3].click(); // F
+                ok(Math.abs(lastNote().durBeats - 1 / 3) < 0.001, '作业：三连音每音 1/3 拍');
+                quick.querySelector('.qe-triplet').click();
+                quick.querySelector('.qe-rest').click();
+                quick.querySelector('[data-qe-dur="0.5"]').click();
+                ok(lastNote().rest === true && Math.abs(lastNote().durBeats - 0.5) < 0.001,
+                    '作业：休止 + 8 分 = 八分休止');
+                ok(!document.querySelector('#hw-quick-entry .qe-rest').classList.contains('active'), '作业：休止写完后自动关闭');
+
+                // 键盘：# 升号 / B 降号 / . 附点 / T 三连 / R 休止
+                const beforeAcc = st.notes.length;
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: '#', code: 'Digit3', shiftKey: true, bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', bubbles: true }));
+                ok(st.notes.length === beforeAcc + 1 && st.notes[st.notes.length - 1].midi === 61,
+                    '作业：键盘 # + A = C#4 (MIDI 61)');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', bubbles: true }));
+                ok(st.notes[st.notes.length - 1].midi === 64,
+                    '作业：键盘 B + F = Fb4 (=E4, MIDI 64)');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: '.', code: 'Period', bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', bubbles: true }));
+                ok(Math.abs(lastNote().durBeats - 1.5) < 0.001, '作业：键盘 . + D = 附点四分 (got ' + lastNote().durBeats + ')');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: '.', code: 'Period', bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', code: 'KeyG', bubbles: true }));
+                ok(Math.abs(lastNote().durBeats - 1 / 3) < 0.001, '作业：键盘 T + G = 三连音');
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', code: 'KeyR', bubbles: true }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', bubbles: true }));
+                ok(lastNote().rest === true && Math.abs(lastNote().durBeats - 0.5) < 0.001,
+                    '作业：键盘 R + 3 = 八分休止');
+
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            // 恢复测试前的作业题库
+            try {
+                if (prevBank === null) localStorage.removeItem('listening_hw_bank_v1');
+                else localStorage.setItem('listening_hw_bank_v1', prevBank);
+                localStorage.removeItem('listening_hw_teacher_class_v1');
+            } catch (e) { }
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>
+
