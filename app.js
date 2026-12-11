@@ -13159,9 +13159,31 @@ function buildStageAnalysis() {
     });
     const moduleStats = {};
     Object.keys(moduleTests).forEach(m => { moduleStats[m] = _assessmentStats(moduleTests[m]); });
-    const examStats = _assessmentStats(exams);
-    const homeworkStats = _assessmentStats(homework);
-    const allStats = _assessmentStats(history);
+    let examStats = _assessmentStats(exams);
+    let homeworkStats = _assessmentStats(homework);
+    // 兼容更新前已存在的作业成绩（每个作业只保留最近一次）
+    if (!homework.length && user.name && user.school && user.majorClass) {
+        try {
+            const legacyKey = 'listening_hw_' + [user.school, user.majorClass, user.name].join('|');
+            const legacy = JSON.parse(localStorage.getItem(legacyKey) || '{}');
+            Object.keys(legacy).forEach(aid => {
+                const r = legacy[aid];
+                if (!r || !r.full) return;
+                homework.push({
+                    kind: 'homework', module: 'homework', title: r.assignmentName || '作业',
+                    score: Number(r.total) || 0, full: Number(r.full) || 0,
+                    total: 6, correct: 0,
+                    accuracy: Math.round(((Number(r.total) || 0) / (Number(r.full) || 1)) * 1000) / 10,
+                    timestamp: r.savedAt || 0, date: r.endTime || '',
+                    userName: user.name, school: user.school, majorClass: user.majorClass
+                });
+            });
+            homeworkStats = _assessmentStats(homework);
+        } catch (e) { /* 忽略旧数据读取失败 */ }
+    }
+    const allStats = _assessmentStats(history.concat(
+        homework.filter(h => !history.some(x => x.timestamp === h.timestamp && x.title === h.title))
+    ));
     const leaderboard = collectLeaderboardInsights();
 
     const practiceAccuracy = report.summary.overallAccuracy || 0;
