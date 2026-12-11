@@ -7232,9 +7232,33 @@ function pitchToVexKey(pitch) {
     if (!pitch) return 'c/4';
     const m = String(pitch).match(/^([A-G])([#b]?)(\d)$/);
     if (!m) return 'c/4';
-    const letter = m[1].toLowerCase();
-    const accidental = m[2] === '#' ? '#' : (m[2] === 'b' ? 'bb' : '');
-    return letter + accidental + '/' + m[3];
+    // key 只写音名+八度；升降号由 addAccidental 单独绘制，避免 Bb 被画成 Bbb
+    return m[1].toLowerCase() + '/' + m[3];
+}
+
+// 当前调号的升降号表（letter -> 1 升 / -1 降）
+function keySignatureAccidentalMap(key) {
+    const vk = keyToVexKeySignature(key);
+    const sharpsOrder = ['F', 'C', 'G', 'D', 'A', 'E', 'B'];
+    const flatsOrder = ['B', 'E', 'A', 'D', 'G', 'C', 'F'];
+    const sharpCount = { G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, 'C#': 7 }[vk] || 0;
+    const flatCount = { F: 1, Bb: 2, Eb: 3, Ab: 4, Db: 5, Gb: 6, Cb: 7 }[vk] || 0;
+    const map = {};
+    for (let i = 0; i < sharpCount; i++) map[sharpsOrder[i]] = 1;
+    for (let i = 0; i < flatCount; i++) map[flatsOrder[i]] = -1;
+    return map;
+}
+
+// 相对当前调号需要额外画出的变音记号：'#' / 'b' / 'n'（还原）/ ''（不需要）
+function pitchAccidentalForKey(pitch, keyAccMap) {
+    const m = String(pitch || '').match(/^([A-G])([#b]?)(\d)$/);
+    if (!m) return '';
+    const letter = m[1];
+    const alter = m[2] === '#' ? 1 : (m[2] === 'b' ? -1 : 0);
+    const keyAlter = (keyAccMap && keyAccMap[letter]) || 0;
+    if (alter === keyAlter) return '';
+    if (alter === 0) return 'n';
+    return alter > 0 ? '#' : 'b';
 }
 
 // 调性 key（'C'/'G'/'Bb'/'a' 等）→ VexFlow 调号字符串
@@ -7251,12 +7275,13 @@ function keyToVexKeySignature(key) {
 }
 
 // 旋律音符 [{pitch, duration, dots}] → VexFlow 音符 / 符杠 / 三连音
-function buildMelodyVexNotes(notes) {
+function buildMelodyVexNotes(notes, key) {
     const VF = Vex.Flow;
     const vfNotes = [];
     const beams = [];
     const tuplets = [];
     let totalBeats = 0;
+    const keyAccMap = keySignatureAccidentalMap(key || 'C');
 
     const created = notes.map(n => {
         const isRest = n.rest || n.pitch === 'rest';
@@ -7267,6 +7292,10 @@ function buildMelodyVexNotes(notes) {
         if (dots && !isTriplet) dur += 'd';
         if (isRest) dur += 'r';
         const vfNote = new VF.StaveNote({ keys: isRest ? ['b/4'] : [pitchToVexKey(n.pitch)], duration: dur });
+        if (!isRest) {
+            const acc = pitchAccidentalForKey(n.pitch, keyAccMap);
+            if (acc) vfNote.addAccidental(0, new VF.Accidental(acc));
+        }
         if (dots && !isTriplet) vfNote.addDot(0);
         totalBeats += getNoteBeatsForDuration(n.duration, dots);
         return { vfNote, baseDur, isTriplet, isRest };
@@ -7394,7 +7423,7 @@ function renderMelodyStaffVexflow(container, notes, timeSig, key, showCursor) {
             stave.setContext(ctx).draw();
 
             if (m.length) {
-                const built = buildMelodyVexNotes(m);
+                const built = buildMelodyVexNotes(m, key);
                 if (built.notes.length) {
                     const voice = new VF.Voice({ num_beats: built.totalBeats, beat_value: beatValue });
                     voice.addTickables(built.notes);
@@ -15202,9 +15231,21 @@ const TEACHER_SCALE = 2;       // VexFlow 渲染分辨率倍率（高分辨率�
 function noteNameToVexKey(note) {
     const m = (note || '').match(/^([A-G])([#b]?)(\d)$/);
     if (!m) return 'c/4';
-    const letter = m[1].toLowerCase();
-    const acc = m[2] === '#' ? '#' : (m[2] === 'b' ? 'b' : '');
-    return letter + acc + '/' + m[3];
+    // key 只写音名+八度，升降号由 addAccidental 单独绘制
+    return m[1].toLowerCase() + '/' + m[3];
+}
+
+// 用一组音名创建 VexFlow 全音符，并按音名补上 # / b
+function makeVexPitchNote(noteNames, clef, duration) {
+    const VF = Vex.Flow;
+    const names = (noteNames || []).filter(n => n);
+    const keys = names.map(noteNameToVexKey);
+    const note = new VF.StaveNote({ clef, keys, duration: duration || 'w' });
+    names.forEach((n, i) => {
+        const acc = pitchAccidentalForKey(n, {});
+        if (acc) note.addAccidental(i, new VF.Accidental(acc));
+    });
+    return note;
 }
 
 // 时值 → VexFlow duration（三连音用八分音符近似，由 Tuplet 处理）
@@ -15262,13 +15303,13 @@ function buildExamStaffBars(q) {
         barGroups.push(groupIdx);
     };
     if (q.type === 'single') {
-        (q.data || []).forEach(n => pushBar([new Vex.Flow.StaveNote({ clef, keys: [noteNameToVexKey(n)], duration: 'w' })], [], [], 92, barGroups.length));
+        (q.data || []).forEach(n => pushBar([makeVexPitchNote([n], clef)], [], [], 92, barGroups.length));
     } else if (q.type === 'interval-pitch' || q.type === 'interval-quality') {
-        (q.data || []).forEach(iv => pushBar([new Vex.Flow.StaveNote({ clef, keys: [noteNameToVexKey(iv.note1), noteNameToVexKey(iv.note2)], duration: 'w' })], [], [], 92, barGroups.length));
+        (q.data || []).forEach(iv => pushBar([makeVexPitchNote([iv.note1, iv.note2], clef)], [], [], 92, barGroups.length));
     } else if (q.type === 'chord-pitch' || q.type === 'chord-quality') {
         // 每个和弦（含搭配的解决三和弦）1 小节（全音符），总 count 个小节
         (q.data || []).forEach((ch, ci) => {
-            pushBar([new Vex.Flow.StaveNote({ clef, keys: _sortNotesByMidi(ch.notes || []).map(noteNameToVexKey), duration: 'w' })], [], [], 92, ci);
+            pushBar([makeVexPitchNote(_sortNotesByMidi(ch.notes || []), clef)], [], [], 92, ci);
         });
     } else if (q.type === 'rhythm') {
         const ts = (q.data && q.data.timeSignature) || q.timeSig || '4/4';
@@ -15288,7 +15329,7 @@ function buildExamStaffBars(q) {
         const bpb = parseInt(ts.split('/')[0]) || 4;
         opts.timeSig = ts; opts.beatsPerBar = bpb;
         ((q.data && q.data.measures) || []).forEach(bar => {
-            const built = buildMelodyVexNotes(bar || []);
+            const built = buildMelodyVexNotes(bar || [], (q.data && q.data.key) || 'C');
             pushBar(built.notes, built.beams, built.tuplets, 50 + bpb * 60, barGroups.length);
         });
     }
@@ -16626,7 +16667,12 @@ function renderExamPitchVexflow(qIdx) {
 
         const keys = _examPitchMeasureKeys(qType, ans, m);
         if (keys.length) {
+            const src = qType === 'single' ? (ans[m] ? [ans[m]] : []) : ((ans[m] || []).filter(n => n));
             const note = new VF.StaveNote({ keys, duration: 'w' });
+            src.forEach((p, i) => {
+                const acc = pitchAccidentalForKey(p, {});
+                if (acc) note.addAccidental(i, new VF.Accidental(acc));
+            });
             const voice = new VF.Voice({ num_beats: 4, beat_value: 4 });
             voice.addTickables([note]);
             const noteArea = stave.getNoteEndX() - stave.getNoteStartX();
@@ -16781,7 +16827,7 @@ function renderExamMelodyVexflow(qIdx) {
             stave.setContext(ctx).draw();
 
             if (m.length) {
-                const built = buildMelodyVexNotes(m);
+                const built = buildMelodyVexNotes(m, key);
                 if (built.notes.length) {
                     const voice = new VF.Voice({ num_beats: built.totalBeats, beat_value: beatValue });
                     voice.addTickables(built.notes);
@@ -17116,7 +17162,7 @@ function renderExamStaffSVG(qIdx) {
                 const nb = getNoteBeatsForDuration(note.duration, note.dots || 0);
                 const nx = mx + (note.startBeat + nb / 2) * beatW;
                 const step = _noteToStep(note.pitch);
-                const accidental = note.pitch.includes('#') ? '♯' : null;
+                const accidental = note.pitch.includes('#') ? '♯' : (note.pitch.includes('b') ? '♭' : null);
                 const baseDur = note.duration.replace('.', '');
                 const isFilled = baseDur !== 'h' && baseDur !== 'w';
                 const isBeamed = beamedSet.has(idx);
@@ -17175,7 +17221,7 @@ function renderExamStaffSVG(qIdx) {
                         // Melody note object: {pitch, rhythm, duration, dots}
                         const nx = bx + beatW / 2;
                         const step = _noteToStep(item.pitch);
-                        const accidental = item.pitch.includes('#') ? '♯' : null;
+                        const accidental = item.pitch.includes('#') ? '♯' : (item.pitch.includes('b') ? '♭' : null);
                         const duration = item.duration || 'q';
                         // Get base duration (remove dot suffix) for filled check
                         const baseDur = duration.replace('.', '');

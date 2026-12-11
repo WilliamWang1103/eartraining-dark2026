@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>staff-render-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="staff" style="width:900px"></div>
+
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            const VF = window.Vex && window.Vex.Flow;
+
+            function makeXml(fifths, measures) {
+                let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+                xml += '<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list><part id="P1">';
+                measures.forEach((notes, i) => {
+                    xml += '<measure number="' + (i + 1) + '">';
+                    if (i === 0) {
+                        xml += '<attributes><divisions>1</divisions><key><fifths>' + fifths + '</fifths><mode>major</mode></key>'
+                            + '<time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>';
+                    }
+                    xml += notes;
+                    xml += '</measure>';
+                });
+                xml += '</part></score-partwise>';
+                return xml;
+            }
+            function note(pitchXml, dur, type) {
+                return '<note>' + pitchXml + '<duration>' + dur + '</duration><type>' + type + '</type></note>';
+            }
+            const BFLAT = '<pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch>';
+            const BNAT = '<pitch><step>B</step><octave>4</octave></pitch>';
+            const REST = '<rest/>';
+
+            try {
+                ok(!!VF, 'VexFlow loaded');
+                ok(!!window.MusicXmlCore, 'MusicXmlCore loaded');
+
+                // 记录 VexFlow 生成的变音记号与小节线类型
+                const accs = [];
+                const bars = [];
+                const origAcc = VF.StaveNote.prototype.addAccidental;
+                VF.StaveNote.prototype.addAccidental = function (i, acc) {
+                    accs.push(acc && (acc.type || acc.accidental || String(acc)));
+                    return origAcc.call(this, i, acc);
+                };
+                const origEnd = VF.Stave.prototype.setEndBarType;
+                VF.Stave.prototype.setEndBarType = function (t) {
+                    bars.push(t);
+                    return origEnd.call(this, t);
+                };
+                const SINGLE = VF.Barline.type.SINGLE;
+                const END = VF.Barline.type.END;
+
+                // 1. C 大调：Bb 只画一个降号，B 还原不画；4 小节都有小节线
+                accs.length = 0; bars.length = 0;
+                const xmlC = makeXml(0, [
+                    note(BFLAT, 4, 'whole'),
+                    note(BNAT, 4, 'whole'),
+                    note(BFLAT, 4, 'whole'),
+                    note(REST, 4, 'whole')
+                ]);
+                const pC = MusicXmlCore.parse(xmlC);
+                MusicXmlCore.renderStaff(document.getElementById('staff'), pC, { showNotes: true });
+                ok(accs.length === 2 && accs.every(a => a === 'b'), 'C 大调两个 Bb4 各画 1 个降号 (got ' + accs.join(',') + ')');
+                ok(accs.indexOf('bb') < 0, 'C 大调不会出现重降 Bbb');
+                ok(bars.length === 4 && bars.slice(0, 3).every(t => t === SINGLE) && bars[3] === END,
+                    '4 小节小节线完整（3 个单线 + 结尾）(got ' + bars.join(',') + ')');
+
+                // 2. F 大调（调号含 Bb）：Bb 不画，B 还原画还原号
+                accs.length = 0; bars.length = 0;
+                const xmlF = makeXml(-1, [
+                    note(BFLAT, 4, 'whole'),
+                    note(BNAT, 4, 'whole')
+                ]);
+                const pF = MusicXmlCore.parse(xmlF);
+                MusicXmlCore.renderStaff(document.getElementById('staff'), pF, { showNotes: true });
+                ok(accs.length === 1 && accs[0] === 'n', 'F 大调 Bb 不重复画、B 还原画还原号 (got ' + accs.join(',') + ')');
+
+                // 3. 旋律 VexFlow 渲染（模块/考试答案共用）
+                ok(typeof pitchToVexKey === 'function', 'pitchToVexKey 可用');
+                ok(pitchToVexKey('Bb4') === 'b/4', 'pitchToVexKey(Bb4)=b/4 (got ' + pitchToVexKey('Bb4') + ')');
+                ok(pitchAccidentalForKey('Bb4', {}) === 'b', 'C 调 Bb4 需要降号');
+                ok(pitchAccidentalForKey('B4', { B: -1 }) === 'n', 'F 调 B4 需要还原号');
+                ok(pitchAccidentalForKey('Bb4', { B: -1 }) === '', 'F 调 Bb4 不需要额外记号');
+
+                accs.length = 0;
+                buildMelodyVexNotes([
+                    { pitch: 'Bb4', duration: 'q', dots: 0 },
+                    { pitch: 'B4', duration: 'q', dots: 0 }
+                ], 'C');
+                ok(accs.length === 1 && accs[0] === 'b', '旋律 C 调：Bb4 一个降号、B4 无记号 (got ' + accs.join(',') + ')');
+
+                accs.length = 0;
+                buildMelodyVexNotes([
+                    { pitch: 'Bb4', duration: 'q', dots: 0 },
+                    { pitch: 'B4', duration: 'q', dots: 0 }
+                ], 'F');
+                ok(accs.length === 1 && accs[0] === 'n', '旋律 F 调：Bb4 无记号、B4 还原号 (got ' + accs.join(',') + ')');
+
+                VF.StaveNote.prototype.addAccidental = origAcc;
+                VF.Stave.prototype.setEndBarType = origEnd;
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>

@@ -205,6 +205,7 @@
 ### 9. 回归测试（浏览器直接打开，无需服务器）
 - `tests/app-practice-tempo-test.html`：测试模式浮动节拍器、综合考试速度面板、六种题型默认 65/45 BPM（41 条断言）。
 - `tests/quick-entry-test.html`：旋律快速记写条（音名/升降号/八度/时值/附点/三连/休止/键盘，作业 + 模块 + 考试，39 条断言）。
+- `tests/staff-render-test.html`：五线谱变音记号与小节线（Bb 不显示为 Bbb、F 调还原号、4 小节小节线，13 条断言）。
 - `tests/practice-tempo-test.html`：作业答题页速度 / 节拍器 / 播放跟随（47 条断言）。
 - `tests/rhythm-triplet-test.html`：节奏三连音拍位与上传校验（20 条断言）。
 - `tests/homework-demo-test.html`：作业示例谱例解析 / 校验 / 判分（168 条断言）。
