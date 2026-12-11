@@ -5315,51 +5315,6 @@ body {
     }
 }
 
-/* ========== 访客快速体验按钮 ========== */
-.btn.guest {
-    margin-top: 10px;
-    width: 100%;
-    background: linear-gradient(135deg, rgba(38, 166, 154, 0.22) 0%, rgba(38, 166, 154, 0.08) 100%);
-    border: 1px solid rgba(77, 182, 172, 0.45);
-    color: #9fd4cd;
-    font-size: 0.85rem;
-    letter-spacing: 1px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
-}
-
-.btn.guest:hover {
-    background: linear-gradient(135deg, rgba(38, 166, 154, 0.34) 0%, rgba(38, 166, 154, 0.14) 100%);
-    border-color: rgba(77, 182, 172, 0.75);
-    color: #d3ece8;
-}
-
-/* ========== 评审快速通道入口 ========== */
-.judge-entry {
-    margin-top: 14px;
-}
-
-.judge-entry-btn {
-    display: inline-block;
-    padding: 9px 18px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 214, 102, 0.42);
-    background: linear-gradient(135deg, rgba(255, 214, 102, 0.16) 0%, rgba(255, 214, 102, 0.04) 100%);
-    color: #ffd966;
-    font-size: 0.86rem;
-    letter-spacing: 1px;
-    text-decoration: none;
-    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
-}
-
-.judge-entry-btn:hover {
-    background: linear-gradient(135deg, rgba(255, 214, 102, 0.28) 0%, rgba(255, 214, 102, 0.10) 100%);
-    border-color: rgba(255, 214, 102, 0.78);
-    color: #ffe9a8;
-}
-
 /* ============================================
    综合考试 · 听辨作业（MusicXML）
    ============================================ */

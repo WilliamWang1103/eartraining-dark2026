@@ -1601,6 +1601,11 @@ const userManager = {
         if (savedInfo) {
             try {
                 const userInfo = JSON.parse(savedInfo);
+                // 旧的访客体验缓存已取消：清掉「访客 / 体验」身份，回到正常填写流程
+                if (userInfo && userInfo.school === '访客' && userInfo.majorClass === '体验') {
+                    try { localStorage.removeItem('userInfo'); } catch (e) { }
+                    return;
+                }
                 // 同步到所有模块的用户信息
                 chordAppState.userInfo = { ...userInfo, saved: true };
                 singleAppState.userInfo = { ...userInfo, saved: true };
@@ -1615,24 +1620,6 @@ const userManager = {
                 this.showSaveStatus('已加载保存的学生信息', 'success');
                 setTimeout(() => this.hideSaveStatus(), 2000);
             } catch (e) { console.error('加载用户信息失败:', e); }
-        }
-    },
-    // 访客快速体验：无需填写任何信息即可进入训练（评审与评委友好）
-    // silent=true 时不自动跳转到首页默认模块（用于深链接直达场景）
-    enterGuestMode(silent) {
-        const userInfo = { school: '访客', majorClass: '体验', name: '访客', teacher: '—', saved: true };
-        chordAppState.userInfo = { ...userInfo };
-        singleAppState.userInfo = { ...userInfo };
-        intervalAppState.userInfo = { ...userInfo };
-        rhythmAppState.userInfo = { ...userInfo };
-        melodyAppState.userInfo = { ...userInfo };
-        try { localStorage.setItem('userInfo', JSON.stringify(userInfo)); } catch (e) {}
-        if (!silent) {
-            this.showSaveStatus('已进入访客体验模式', 'success');
-            setTimeout(() => { this.hideSaveStatus(); }, 1500);
-            // 自动进入第一个练习模块
-            const firstCard = document.querySelector('.mode-card.active');
-            if (firstCard) firstCard.click();
         }
     },
     showSaveStatus(message, type) {
@@ -3258,110 +3245,6 @@ function init() {
     }, { once: true });
 
     console.log('系统初始化完成');
-
-    // ==================== 深链接：URL 参数直达模块 ====================
-    // 支持 ?mode=chord|interval|pitch|rhythm|melody|exam&func=&level=&scale=&count=
-    // 供赛事平台智能体的「去练习」按钮精准跳转使用
-    applyDeepLink();
-}
-
-// ==================== 深链接解析 ====================
-const DEEP_LINK_MODE_MAP = {
-    pitch: 'single-page',
-    single: 'single-page',
-    interval: 'interval-page',
-    chord: 'chord-page',
-    rhythm: 'rhythm-page',
-    melody: 'melody-page',
-    exam: 'comprehensive-exam-page',
-    'comprehensive-exam': 'comprehensive-exam-page'
-};
-
-// 供智能体链接使用的对外跳转地址（基于当前站点地址）
-function buildDeepLink(params) {
-    const base = window.location.origin + window.location.pathname;
-    const q = new URLSearchParams();
-    Object.keys(params || {}).forEach(k => {
-        if (params[k] !== undefined && params[k] !== null && params[k] !== '') q.append(k, params[k]);
-    });
-    return base + (q.toString() ? '?' + q.toString() : '');
-}
-
-function applyDeepLink() {
-    let qs = '';
-    try { qs = window.location.search || ''; } catch (e) { qs = ''; }
-    if (!qs) return;
-
-    const params = new URLSearchParams(qs);
-    const mode = (params.get('mode') || '').toLowerCase().trim();
-    const pageId = DEEP_LINK_MODE_MAP[mode];
-    if (!pageId) return;
-
-    // 未填写学生信息时的深链接处理：
-    // 智能体给出的「去练习」链接是评审与评委的主要入口，不能把用户弹回首页挡住。
-    // 策略：自动以访客身份放行并直达目标模块，同时在状态栏提示可填写信息以启用学情统计。
-    let guestFallback = false;
-    if (!chordAppState.userInfo.saved) {
-        userManager.enterGuestMode(true);
-        guestFallback = true;
-    }
-
-    // 先切换到目标页面（切页会触发该模块的 init 并重建下拉框选项）
-    pageManager.switchToPage(pageId);
-
-    // 再应用模块级参数（必须在切页之后，否则会被 init 重建的选项覆盖）
-    const func = params.get('func');
-    if (func) {
-        if (mode === 'chord') {
-            const fn = func === 'quality' ? switchToQualityIdentificationChord : switchToPitchIdentificationChord;
-            if (typeof fn === 'function') { try { fn(); } catch (e) {} }
-        } else if (mode === 'interval') {
-            const fn = func === 'quality' ? switchToQualityIdentificationInterval : switchToPitchIdentificationInterval;
-            if (typeof fn === 'function') { try { fn(); } catch (e) {} }
-        } else if (mode === 'rhythm' && typeof switchToRhythmFunction === 'function') {
-            try { switchToRhythmFunction(func === 'meter' ? 'meter' : 'rhythm'); } catch (e) {}
-        }
-    }
-
-    // 调式难度：scale=1..8
-    // 注意：和弦模块的「调式调性」value 为数字 "1"；单音/音程模块为 "level-1" 字符串
-    const scale = parseInt(params.get('scale'), 10);
-    if (scale >= 1 && scale <= 8) {
-        const scaleKey = (mode === 'pitch' || mode === 'single') ? 'single' : (mode === 'interval' ? 'interval' : 'chord');
-        const scaleSel = document.getElementById('scale-difficulty-' + scaleKey);
-        if (scaleSel) {
-            const opts = Array.from(scaleSel.options);
-            const opt = opts.find(o => o.value === 'level-' + scale) || opts.find(o => o.value === String(scale));
-            if (opt) { scaleSel.value = opt.value; scaleSel.dispatchEvent(new Event('change')); }
-        }
-    }
-
-    // 级别：level=1..3（和弦 / 音程的「级别」下拉框）
-    const level = parseInt(params.get('level'), 10);
-    if (level >= 1 && level <= 3) {
-        const lvlSel = document.getElementById('difficulty-' + (mode === 'chord' ? 'chord' : 'interval'));
-        if (lvlSel) {
-            const opt = Array.from(lvlSel.options).find(o => o.value === String(level));
-            if (opt) { lvlSel.value = opt.value; lvlSel.dispatchEvent(new Event('change')); }
-        }
-    }
-
-    // 数量：count=4|8|12（节奏型）或 2|4（节拍）
-    // 注意：必须在 func 切换之后设置——switchToRhythmFunction 会重建该下拉框的选项
-    const count = parseInt(params.get('count'), 10);
-    if (count) {
-        const cntSel = document.getElementById('quantity-rhythm');
-        if (cntSel) {
-            const opt = Array.from(cntSel.options).find(o => o.value === String(count));
-            if (opt) { cntSel.value = opt.value; cntSel.dispatchEvent(new Event('change')); }
-        }
-    }
-
-    if (guestFallback) {
-        userManager.showSaveStatus('已进入访客模式，可直接练习；如需记录学习数据，请在首页填写学生信息', 'success');
-        setTimeout(() => userManager.hideSaveStatus(), 4000);
-    }
-    console.log('深链接跳转:', mode, '->', pageId);
 }
 
 function initHomePage() {
@@ -3381,7 +3264,6 @@ function initHomePage() {
         });
     });
     const saveBtn = document.getElementById('save-user'); if (saveBtn) saveBtn.addEventListener('click', function () { userManager.saveUserInfo(); });
-    const guestBtn = document.getElementById('guest-mode'); if (guestBtn) guestBtn.addEventListener('click', function () { userManager.enterGuestMode(); });
 }
 
 // 初始化调式选择器

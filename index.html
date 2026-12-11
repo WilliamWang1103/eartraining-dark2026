@@ -44,11 +44,6 @@
                     <div class="home-header">
                         <h1>🎵 音乐听觉智能训练系统</h1>
                         <p class="welcome-message">视唱练耳听觉训练学习陪伴程序 · 音乐听觉智能训练系统</p>
-                <p class="judge-entry">
-                    <a class="judge-entry-btn" href="?mode=chord&amp;scale=3&amp;level=2&amp;func=quality">
-                        评审快速通道 · 直接进入和弦性质听辨 →
-                    </a>
-                </p>
                     </div>
 
 
@@ -62,7 +57,7 @@
                         </div>
                         <div class="form-group">
                             <label for="major-class">专业班级</label>
-                            <input type="text" id="major-class" class="form-input" placeholder="请输入专业班级，如 音乐学2025级1班">
+                            <input type="text" id="major-class" class="form-input" placeholder="请输入专业班级，如 2025级音乐学3班">
                         </div>
                         <div class="form-group">
                             <label for="name">姓名</label>
@@ -73,7 +68,6 @@
                             <input type="text" id="teacher" class="form-input" placeholder="请输入指导教师姓名">
                         </div>
                         <button id="save-user" class="btn save">保存信息</button>
-                        <button id="guest-mode" class="btn guest" type="button">访客快速体验（跳过填写）</button>
                         <div id="save-status" class="save-status"></div>
                     </div>
 
@@ -1295,8 +1289,8 @@
                             </div>
                             <div style="display:flex;align-items:flex-end;padding-bottom:4px;flex-shrink:0;">
                                 <button id="upload-melody-btn" class="btn" style="font-size:12px;padding:4px 8px;"
-                                    title="上传 MusicXML 文件添加曲目（Sibelius 等制谱软件导出）"><i
-                                        class="fas fa-upload"></i> 添加曲目</button>
+                                    title="上传 MusicXML 文件添加曲目（Sibelius 等制谱软件导出）"><i class="fas fa-upload"></i>
+                                    添加曲目</button>
                                 <input type="file" id="melody-file-input"
                                     accept=".xml,.musicxml,application/xml,text/xml" style="display:none;">
                             </div>
@@ -1385,24 +1379,34 @@
                                 <button class="qe-btn qe-note" onclick="melodyQuickNote('G')">G</button>
                                 <button class="qe-btn qe-note" onclick="melodyQuickNote('A')">A</button>
                                 <button class="qe-btn qe-note" onclick="melodyQuickNote('B')">B</button>
-                                <button class="qe-btn qe-acc" data-qe-acc="1" onclick="melodyQuickAcc(1)" title="升号（下一次输入生效）">♯</button>
-                                <button class="qe-btn qe-acc" data-qe-acc="-1" onclick="melodyQuickAcc(-1)" title="降号（下一次输入生效）">♭</button>
+                                <button class="qe-btn qe-acc" data-qe-acc="1" onclick="melodyQuickAcc(1)"
+                                    title="升号（下一次输入生效）">♯</button>
+                                <button class="qe-btn qe-acc" data-qe-acc="-1" onclick="melodyQuickAcc(-1)"
+                                    title="降号（下一次输入生效）">♭</button>
                                 <button class="qe-btn qe-oct" onclick="melodyQuickOctave(-1)" title="降八度">◀</button>
                                 <span class="qe-oct-display" id="melody-qe-octave">4</span>
                                 <button class="qe-btn qe-oct" onclick="melodyQuickOctave(1)" title="升八度">▶</button>
                             </div>
                             <div class="qe-row">
                                 <span class="qe-label">时值</span>
-                                <button class="qe-btn qe-dur" data-qe-dur="2" onclick="melodyQuickDur(2)" title="二分音符">2</button>
-                                <button class="qe-btn qe-dur active" data-qe-dur="1" onclick="melodyQuickDur(1)" title="四分音符">4</button>
-                                <button class="qe-btn qe-dur" data-qe-dur="0.5" onclick="melodyQuickDur(0.5)" title="八分音符">8</button>
-                                <button class="qe-btn qe-dur" data-qe-dur="0.25" onclick="melodyQuickDur(0.25)" title="十六分音符">16</button>
-                                <button class="qe-btn qe-dot" onclick="melodyQuickDot()" title="附点（与 2/4/8/16 组合，如 4 + · = 附点四分）">·</button>
-                                <button class="qe-btn qe-triplet" onclick="melodyQuickTriplet()" title="三连音（每音 1/3 拍，连点三次为一组）">三连</button>
-                                <button class="qe-btn qe-rest" onclick="melodyQuickRest()" title="休止：点亮后点时值或音名，输入对应休止符">休止</button>
+                                <button class="qe-btn qe-dur" data-qe-dur="2" onclick="melodyQuickDur(2)"
+                                    title="二分音符">2</button>
+                                <button class="qe-btn qe-dur active" data-qe-dur="1" onclick="melodyQuickDur(1)"
+                                    title="四分音符">4</button>
+                                <button class="qe-btn qe-dur" data-qe-dur="0.5" onclick="melodyQuickDur(0.5)"
+                                    title="八分音符">8</button>
+                                <button class="qe-btn qe-dur" data-qe-dur="0.25" onclick="melodyQuickDur(0.25)"
+                                    title="十六分音符">16</button>
+                                <button class="qe-btn qe-dot" onclick="melodyQuickDot()"
+                                    title="附点（与 2/4/8/16 组合，如 4 + · = 附点四分）">·</button>
+                                <button class="qe-btn qe-triplet" onclick="melodyQuickTriplet()"
+                                    title="三连音（每音 1/3 拍，连点三次为一组）">三连</button>
+                                <button class="qe-btn qe-rest" onclick="melodyQuickRest()"
+                                    title="休止：点亮后点时值或音名，输入对应休止符">休止</button>
                                 <button class="qe-btn qe-undo" onclick="deleteLastMelodyNote()" title="删除末音">⌫</button>
                             </div>
-                            <div class="qe-hint">点音名直接加音；键盘 A S D F G H J · 1-4 时值 · . 附点 · T 三连 · R 休止 · #/B 升降 · ←→ 八度 · Backspace 删除</div>
+                            <div class="qe-hint">点音名直接加音；键盘 A S D F G H J · 1-4 时值 · . 附点 · T 三连 · R 休止 · #/B 升降 · ←→ 八度
+                                · Backspace 删除</div>
                         </div>
 
                         <!-- 钢琴键盘 -->
@@ -1466,7 +1470,8 @@
                                 <option value="generated" style="color:#333;">题源：系统编写</option>
                             </select>
                             <button id="random-play-btn-melody" class="btn"><i class="fas fa-random"></i> 随机播放</button>
-                            <button id="specified-play-btn-melody" class="btn secondary" title="播放曲目下拉中选定的曲目"><i class="fas fa-music"></i> 指定播放</button>
+                            <button id="specified-play-btn-melody" class="btn secondary" title="播放曲目下拉中选定的曲目"><i
+                                    class="fas fa-music"></i> 指定播放</button>
                             <button id="play-btn-melody" class="btn secondary"><i class="fas fa-play"></i> 重复播放</button>
                             <button id="submit-btn-melody" class="btn"><i class="fas fa-check"></i> 提交答案</button>
                             <button id="show-answer-btn-melody" class="btn answer-btn">显示答案</button>
@@ -1640,7 +1645,8 @@
                     <div class="mode-tabs">
                         <button id="setup-btn-exam" class="tab-btn active">考试设置</button>
                         <button id="leaderboard-btn-exam" class="tab-btn exam">风云榜单</button>
-                        <button id="homework-btn-exam" class="tab-btn exam" onclick="showExamTab('homework')">作业</button>
+                        <button id="homework-btn-exam" class="tab-btn exam"
+                            onclick="showExamTab('homework')">作业</button>
                     </div>
 
                     <!-- ===== 考试设置区域 ===== -->
@@ -1656,7 +1662,9 @@
                             <p class="exam-flow-note">每题可自行设置演奏遍数（默认3遍、上限4遍）；播放时每遍之间、各题之间会自动留出作答时间。</p>
                         </div>
                         <div id="teacher-export-area" style="display:none;margin-top:14px;">
-                            <button id="teacher-export-btn" class="btn save" style="background:linear-gradient(135deg,#7b4397,#dc2430);">🎼 教师出卷（导出 PDF + MIDI）</button>
+                            <button id="teacher-export-btn" class="btn save"
+                                style="background:linear-gradient(135deg,#7b4397,#dc2430);">🎼 教师出卷（导出 PDF +
+                                MIDI）</button>
                         </div>
                         <button id="start-exam-btn" class="btn save">开始考试</button>
                     </div>
@@ -1690,7 +1698,8 @@
                                 <span id="exam-bpm-value">65</span>
                                 <button class="hw-bpm-btn" onclick="changeExamBpm(5)" title="加快 5 BPM">+</button>
                                 <span class="hw-metro-unit">BPM</span>
-                                <button id="exam-met-btn" class="hw-tool-btn hw-metronome-btn" onclick="toggleExamMetronome()" title="节拍器（速度可调）">▶ 节拍器</button>
+                                <button id="exam-met-btn" class="hw-tool-btn hw-metronome-btn"
+                                    onclick="toggleExamMetronome()" title="节拍器（速度可调）">▶ 节拍器</button>
                             </div>
                             <div class="exam-progress-bar">
                                 <div class="exam-progress-fill" id="exam-progress-fill"></div>
@@ -1823,17 +1832,22 @@
             <div class="modal-content smart-modal" style="max-width: 520px;">
                 <div class="modal-header">
                     <h3><i class="fas fa-graduation-cap"></i> 乐理知识中心</h3>
-                    <button class="modal-close" onclick="closeModal('knowledge-hub-modal')"><i class="fas fa-times"></i></button>
+                    <button class="modal-close" onclick="closeModal('knowledge-hub-modal')"><i
+                            class="fas fa-times"></i></button>
                 </div>
                 <div class="errorbook-tabs">
-                    <button class="tab-btn active" data-hub="qa" onclick="switchKnowledgeHubTab('qa', this)">理论答疑</button>
-                    <button class="tab-btn" data-hub="chordlib" onclick="switchKnowledgeHubTab('chordlib', this)">和弦库</button>
-                    <button class="tab-btn" data-hub="knowledge" onclick="switchKnowledgeHubTab('knowledge', this)">音乐小知识</button>
+                    <button class="tab-btn active" data-hub="qa"
+                        onclick="switchKnowledgeHubTab('qa', this)">理论答疑</button>
+                    <button class="tab-btn" data-hub="chordlib"
+                        onclick="switchKnowledgeHubTab('chordlib', this)">和弦库</button>
+                    <button class="tab-btn" data-hub="knowledge"
+                        onclick="switchKnowledgeHubTab('knowledge', this)">音乐小知识</button>
                 </div>
                 <div id="hub-panel-qa" class="modal-body hub-panel">
                     <div class="qa-search-box">
                         <input type="text" id="qa-input" placeholder="输入您想了解的音乐理论问题...">
-                        <button class="modal-btn primary" onclick="askAIQuestion()"><i class="fas fa-search"></i> 搜索</button>
+                        <button class="modal-btn primary" onclick="askAIQuestion()"><i class="fas fa-search"></i>
+                            搜索</button>
                     </div>
                     <div id="qa-modal-content">
                         <div class="qa-welcome">
@@ -1862,7 +1876,8 @@
                 </div>
                 <div class="modal-footer">
                     <button class="modal-btn secondary" onclick="closeModal('knowledge-hub-modal')">关闭</button>
-                    <button class="modal-btn primary" id="knowledge-refresh-btn" style="display:none;" onclick="getDailyKnowledge()">换一个</button>
+                    <button class="modal-btn primary" id="knowledge-refresh-btn" style="display:none;"
+                        onclick="getDailyKnowledge()">换一个</button>
                 </div>
             </div>
         </div>
@@ -1903,7 +1918,8 @@
             <div class="modal-content smart-modal" style="max-width: 420px;">
                 <div class="modal-header">
                     <h3><i class="fas fa-crown"></i> 境界晋升</h3>
-                    <button class="modal-close" onclick="closeModal('levelup-modal')"><i class="fas fa-times"></i></button>
+                    <button class="modal-close" onclick="closeModal('levelup-modal')"><i
+                            class="fas fa-times"></i></button>
                 </div>
                 <div class="modal-body" style="text-align:center;">
                     <div class="levelup-icon">🎉</div>
@@ -1945,50 +1961,51 @@
     <!-- ========== 赛事平台智能体入口（AI 教学助手浮窗） ========== -->
     <button id="ai-assistant-fab" type="button" aria-label="打开AI教学助手" title="AI教学助手">
         <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-            <path fill="currentColor" d="M12 2a10 10 0 0 0-10 10v6a4 4 0 0 0 4 4h1v-4H5v-2a7 7 0 0 1 14 0v2h-2v4h1a4 4 0 0 0 4-4v-6a10 10 0 0 0-10-10Z"/>
-            <circle cx="8.5" cy="12" r="1.6" fill="currentColor"/>
-            <circle cx="15.5" cy="12" r="1.6" fill="currentColor"/>
+            <path fill="currentColor"
+                d="M12 2a10 10 0 0 0-10 10v6a4 4 0 0 0 4 4h1v-4H5v-2a7 7 0 0 1 14 0v2h-2v4h1a4 4 0 0 0 4-4v-6a10 10 0 0 0-10-10Z" />
+            <circle cx="8.5" cy="12" r="1.6" fill="currentColor" />
+            <circle cx="15.5" cy="12" r="1.6" fill="currentColor" />
         </svg>
         <span class="ai-fab-label">AI教学助手</span>
     </button>
 
     <script type="text/javascript">
-    // 赛事平台智能体（音乐听觉智能训练系统）入口
-    // 参数由 AI 能力中心 → 接入渠道 → 网站 → 网页SDK接入 页面提供
-    window.MUSIC_ROBOT_CONFIG = {
-        unitId: '353067',
-        robotId: 'cb3c3d300a4e419fad1b261385661e56',
-        accessToken: '01ec8a8b7b7ea9959f1b12830bf0a3d5'
-    };
+        // 赛事平台智能体（音乐听觉智能训练系统）入口
+        // 参数由 AI 能力中心 → 接入渠道 → 网站 → 网页SDK接入 页面提供
+        window.MUSIC_ROBOT_CONFIG = {
+            unitId: '353067',
+            robotId: 'cb3c3d300a4e419fad1b261385661e56',
+            accessToken: '01ec8a8b7b7ea9959f1b12830bf0a3d5'
+        };
 
-    (function () {
-        var fab = document.getElementById('ai-assistant-fab');
-        if (!fab) return;
+        (function () {
+            var fab = document.getElementById('ai-assistant-fab');
+            if (!fab) return;
 
-        function buildUrl() {
-            var c = window.MUSIC_ROBOT_CONFIG || {};
-            return 'https://robot.chaoxing.com/coze/web'
-                + '?unitId=' + encodeURIComponent(c.unitId || '')
-                + '&robotId=' + encodeURIComponent(c.robotId || '');
-        }
-
-        function openAssistant() {
-            var url = buildUrl();
-            // 直接开新标签页，不走平台 SDK。
-            // 原因：CxRobotSdkJs.init 需要宿主页提供容器，参数不匹配时静默失败，
-            // 页面上表现为"点了没反应"。coze/web 直链已验证可在电脑与手机打开。
-            var win = window.open(url, '_blank', 'noopener');
-            if (!win) {
-                // 被浏览器弹窗拦截时退化为当前页跳转，保证点击一定有反馈
-                window.location.href = url;
+            function buildUrl() {
+                var c = window.MUSIC_ROBOT_CONFIG || {};
+                return 'https://robot.chaoxing.com/coze/web'
+                    + '?unitId=' + encodeURIComponent(c.unitId || '')
+                    + '&robotId=' + encodeURIComponent(c.robotId || '');
             }
-        }
 
-        fab.addEventListener('click', function (e) {
-            e.preventDefault();
-            openAssistant();
-        });
-    })();
+            function openAssistant() {
+                var url = buildUrl();
+                // 直接开新标签页，不走平台 SDK。
+                // 原因：CxRobotSdkJs.init 需要宿主页提供容器，参数不匹配时静默失败，
+                // 页面上表现为"点了没反应"。coze/web 直链已验证可在电脑与手机打开。
+                var win = window.open(url, '_blank', 'noopener');
+                if (!win) {
+                    // 被浏览器弹窗拦截时退化为当前页跳转，保证点击一定有反馈
+                    window.location.href = url;
+                }
+            }
+
+            fab.addEventListener('click', function (e) {
+                e.preventDefault();
+                openAssistant();
+            });
+        })();
     </script>
 
 </html>
