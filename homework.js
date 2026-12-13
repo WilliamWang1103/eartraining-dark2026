@@ -497,10 +497,20 @@
         }
 
         if (pack.contexts && typeof pack.contexts === 'object') {
-            Object.keys(pack.contexts).forEach(ctx => {
-                const c = pack.contexts[ctx] || {};
-                mergeQuestions(ctx, c.questions, c);
-            });
+            const only = o.onlyContext ? normalizeBankContextKey(o.onlyContext) : '';
+            if (only) {
+                // 学生只导入自己班级的题库，避免把其他班级的 72 道题全部写入本机
+                const picked = resolveBankContext(only, { contexts: pack.contexts });
+                if (picked.key && pack.contexts[picked.key]) {
+                    const c = pack.contexts[picked.key] || {};
+                    mergeQuestions(only, c.questions, c);
+                }
+            } else {
+                Object.keys(pack.contexts).forEach(ctx => {
+                    const c = pack.contexts[ctx] || {};
+                    mergeQuestions(ctx, c.questions, c);
+                });
+            }
         } else if (pack.questions && typeof pack.questions === 'object') {
             mergeQuestions(pack.context || contextKey(), pack.questions, pack);
         }
@@ -545,7 +555,10 @@
                     if (state.view === 'list') renderHomeworkHome();
                     return 0;
                 }
-                const n = mergeBankPack(pack, { onlyNewer: true });
+                const n = mergeBankPack(pack, {
+                    onlyNewer: true,
+                    onlyContext: isTeacher() ? '' : contextKey()
+                });
                 setRemoteSyncStatus(n > 0 ? 'ok' : 'empty', n > 0 ? '' : '⚠️ 题库已下载，但没有匹配到当前班级');
                 if (state.view === 'list') renderHomeworkHome();
                 return n;
@@ -576,7 +589,7 @@
             const info = bankContextInfo();
             setTimeout(() => {
                 alert(n > 0
-                    ? '题库已刷新：同步 ' + n + ' 道题。\n题库定位：' + (info.resolved || info.requested)
+                    ? '题库已刷新：本题库同步 ' + n + ' 道题（4 次作业 × 6 题）。\n题库定位：' + (info.resolved || info.requested)
                     : '没有获取到本题库。\n请求定位：' + (info.requested || '未设置') +
                         '\n' + (info.resolved ? ('已匹配：' + info.resolved) : '题库中没有找到该学校 / 班级，请核对填写格式。'));
             }, 80);

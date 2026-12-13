@@ -212,7 +212,7 @@
 - `tests/staff-render-test.html`：五线谱变音记号与小节线（Bb 不显示为 Bbb、F 调还原号、4 小节小节线、休止符，14 条断言）。
 - `tests/homework-staff-test.html`：作业答题即时上屏（单音/音程/和弦/节奏/旋律、休止符、虚线光标与定点修改，16 条断言）。
 - `tests/exam-staff-cursor-test.html`：节奏/旋律虚线光标与定点修改（旋律/节奏模块 + 综合考试，13 条断言）。
-- `tests/homework-bank-class-test.html`：作业题库共享规则、旧题库迁移与刷新题库（17 条断言）。
+- `tests/homework-bank-class-test.html`：作业题库共享规则、旧题库迁移与刷新题库（18 条断言）。
 - `tests/learning-analysis-test.html`：AI学习分析的模块测试 / 综合考试 / 作业 / 风云榜单汇总与阶段性水平（12 条断言）。
 - `tests/practice-tempo-test.html`：作业答题页速度 / 节拍器 / 播放跟随（47 条断言）。
 - `tests/rhythm-triplet-test.html`：节奏三连音拍位与上传校验（20 条断言）。

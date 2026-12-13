@@ -101,6 +101,10 @@
                                     '测试学校|2026级音乐学班': {
                                         updatedAt: 99,
                                         questions: { 'A1::single': { xml: 'fresh', updatedAt: 99 } }
+                                    },
+                                    '测试学校|2026级音乐学卓越班': {
+                                        updatedAt: 99,
+                                        questions: { 'A1::single': { xml: 'other', updatedAt: 99 } }
                                     }
                                 }
                             });
@@ -112,6 +116,9 @@
                 const refreshed = T.getContextBank(T.bankContextKey(), false);
                 ok(refreshed && refreshed.questions['A1::single'] && refreshed.questions['A1::single'].xml === 'fresh',
                     '刷新后重新从 homework-bank.json 同步题库');
+                const stored = JSON.parse(localStorage.getItem('listening_hw_bank_v1') || '{}');
+                ok(stored.contexts && Object.keys(stored.contexts).length === 1 && stored.contexts['测试学校|2026级音乐学班'],
+                    '学生刷新只导入本班题库，不写入其他班级');
             } catch (e) {
                 fail++;
                 lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
