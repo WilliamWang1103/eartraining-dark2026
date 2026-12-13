@@ -68,6 +68,23 @@
                 ok(oldBank.contexts['测试学校|2026级音乐学卓越班'].questions['A1::single'].xml === 'z',
                     '音乐学卓越班题库不被合并');
 
+                // 学校名称写法不同（少“音乐学院”后缀）时，同班级唯一题库自动匹配
+                localStorage.setItem('listening_hw_bank_v1', JSON.stringify({
+                    contexts: {
+                        '内蒙古民族大学音乐学院|2025级音乐学班': {
+                            updatedAt: 50,
+                            questions: { 'A1::single': { xml: '2025', updatedAt: 50 } }
+                        }
+                    }
+                }));
+                setClass('2025级音乐学3班', '内蒙古民族大学');
+                const info = T.bankContextInfo();
+                ok(info.resolved === '内蒙古民族大学音乐学院|2025级音乐学班' && !info.exact,
+                    '学校名称不完全一致时按同班级唯一题库匹配');
+                const matched = T.getContextBank(T.bankContextKey(), false);
+                ok(matched && matched.questions['A1::single'] && matched.questions['A1::single'].xml === '2025',
+                    '自动匹配后学生能读取对应班级题库');
+
                 // 学生自助刷新：清本机题库缓存后重新拉取站点包
                 ok(typeof HomeworkApp.refreshBank === 'function', '提供学生端刷新题库入口');
                 window.confirm = function () { return true; };

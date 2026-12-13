@@ -5590,6 +5590,21 @@ body {
     font-size: 0.74rem;
 }
 
+.hw-bank-context {
+    margin: 2px 0 12px;
+    color: rgba(128, 203, 196, 0.8);
+    font-size: 0.72rem;
+    line-height: 1.5;
+    word-break: break-all;
+}
+
+.hw-bank-sync-status {
+    margin: -6px 0 12px;
+    color: #FFB74D;
+    font-size: 0.74rem;
+    line-height: 1.5;
+}
+
 .hw-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));

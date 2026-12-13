@@ -374,12 +374,59 @@
         ctx = normalizeBankContextKey(ctx);
         if (!ctx) return null;
         const bank = readBank();
-        if (!bank.contexts[ctx]) {
+        const resolved = resolveBankContext(ctx, bank);
+        const targetKey = resolved.key || ctx;
+        if (!bank.contexts[targetKey]) {
             if (!create) return null;
-            bank.contexts[ctx] = { questions: {}, updatedAt: Date.now() };
+            bank.contexts[targetKey] = { questions: {}, updatedAt: Date.now() };
         }
-        if (!bank.contexts[ctx].questions) bank.contexts[ctx].questions = {};
-        return bank.contexts[ctx];
+        if (!bank.contexts[targetKey].questions) bank.contexts[targetKey].questions = {};
+        return bank.contexts[targetKey];
+    }
+
+    function _analysisSchoolCompatible(a, b) {
+        const x = String(a || '').trim();
+        const y = String(b || '').trim();
+        if (!x || !y) return false;
+        return x === y || x.indexOf(y) === 0 || y.indexOf(x) === 0;
+    }
+
+    // 兼容学校填写差异（如“内蒙古民族大学”与“内蒙古民族大学音乐学院”）：
+    // 先精确匹配；找不到时，仅当同班级组在题库中唯一时自动匹配。
+    function resolveBankContext(ctx, bank) {
+        ctx = normalizeBankContextKey(ctx);
+        const data = bank || readBank();
+        if (!ctx) return { requested: '', key: '', exact: false };
+        if (data.contexts && data.contexts[ctx]) {
+            return { requested: ctx, key: ctx, exact: true };
+        }
+        const i = ctx.indexOf('|');
+        const school = i >= 0 ? ctx.slice(0, i) : '';
+        const cls = i >= 0 ? ctx.slice(i + 1) : ctx;
+        const classNorm = normalizeClassName(cls);
+        const hasGrade = /(20\d{2})\s*级/.test(cls);
+        const keys = Object.keys(data.contexts || {});
+        const sameClass = keys.filter(k => {
+            const j = k.indexOf('|');
+            if (j < 0) return false;
+            const kNorm = normalizeClassName(k.slice(j + 1));
+            return kNorm === classNorm || (!hasGrade && kNorm.endsWith(classNorm));
+        });
+        const compatible = sameClass.filter(k => {
+            const j = k.indexOf('|');
+            return j >= 0 && _analysisSchoolCompatible(school, k.slice(0, j));
+        });
+        const pool = compatible.length ? compatible : sameClass;
+        if (pool.length === 1) {
+            return { requested: ctx, key: pool[0], exact: false };
+        }
+        return { requested: ctx, key: '', exact: false };
+    }
+
+    function bankContextInfo() {
+        const requested = contextKey();
+        const info = resolveBankContext(requested);
+        return { requested, resolved: info.key, exact: info.exact };
     }
 
     function getQuestionRecord(aid, key) {
@@ -472,6 +519,12 @@
 
     let remoteSynced = false;
     let remoteSyncing = null;
+    let remoteSyncStatus = 'idle';
+    function setRemoteSyncStatus(status, message) {
+        remoteSyncStatus = status;
+        const el = $('hw-bank-sync-status');
+        if (el) el.textContent = message || '';
+    }
     function syncRemoteBank(force) {
         if (remoteSyncing) {
             // 页面刚打开时可能已有一次同步在途；强制刷新直接发起新请求，不等待旧请求
@@ -481,17 +534,27 @@
         if (remoteSynced && !force) return Promise.resolve(0);
         remoteSynced = true;
         if (typeof fetch !== 'function') return Promise.resolve(0);
+        setRemoteSyncStatus('syncing', '⏳ 正在同步题库，请稍候…');
         // 加时间戳，避开浏览器 / GitHub Pages 对同名 JSON 的缓存
         const url = 'homework-bank.json?t=' + Date.now();
         remoteSyncing = fetch(url, { cache: 'no-store' })
             .then(r => (r && r.ok) ? r.json() : null)
             .then(pack => {
-                if (!pack) return 0;
+                if (!pack) {
+                    setRemoteSyncStatus('error', '⚠️ 题库文件未找到，请点“刷新题库”重试');
+                    if (state.view === 'list') renderHomeworkHome();
+                    return 0;
+                }
                 const n = mergeBankPack(pack, { onlyNewer: true });
-                if (n > 0 && state.view === 'list') renderHomeworkHome();
+                setRemoteSyncStatus(n > 0 ? 'ok' : 'empty', n > 0 ? '' : '⚠️ 题库已下载，但没有匹配到当前班级');
+                if (state.view === 'list') renderHomeworkHome();
                 return n;
             })
-            .catch(() => 0)
+            .catch(() => {
+                setRemoteSyncStatus('error', '⚠️ 题库同步失败，请检查网络后点“刷新题库”');
+                if (state.view === 'list') renderHomeworkHome();
+                return 0;
+            })
             .finally(() => { remoteSyncing = null; });
         return remoteSyncing;
     }
@@ -510,10 +573,12 @@
         if (status) status.textContent = '正在刷新题库…';
         syncRemoteBank(true).then(n => {
             renderHomeworkHome();
+            const info = bankContextInfo();
             setTimeout(() => {
                 alert(n > 0
-                    ? '题库已刷新：同步 ' + n + ' 道题。'
-                    : '没有获取到本题库：请核对学校 / 专业班级是否与题库一致，并确认网络正常后重试。');
+                    ? '题库已刷新：同步 ' + n + ' 道题。\n题库定位：' + (info.resolved || info.requested)
+                    : '没有获取到本题库。\n请求定位：' + (info.requested || '未设置') +
+                        '\n' + (info.resolved ? ('已匹配：' + info.resolved) : '题库中没有找到该学校 / 班级，请核对填写格式。'));
             }, 80);
         });
     }
@@ -803,6 +868,7 @@
         const teacher = isTeacher();
         const ctx = contextKey();
         const results = readResults();
+        const bankInfo = bankContextInfo();
         const totalScore = QUESTION_DEFS.reduce((s, d) => s + d.score, 0);
         let html = '<div class="hw-hero">'
             + '<div class="hw-hero-title">📚 听辨作业</div>'
@@ -838,6 +904,20 @@
             }
         }
 
+        if (ctx) {
+            const targetText = bankInfo.resolved
+                ? ('已匹配：' + bankInfo.resolved + (bankInfo.exact ? '' : '（按班级自动匹配）'))
+                : '未找到对应题库';
+            html += '<p class="hw-bank-context">题库定位：' + esc(bankInfo.requested) + ' → ' + esc(targetText) + '</p>';
+            const syncMessages = {
+                syncing: '⏳ 正在同步题库，请稍候…',
+                error: '⚠️ 题库同步失败，请检查网络后点“刷新题库”',
+                empty: '⚠️ 题库已下载，但没有匹配到当前班级，请核对“题库定位”',
+                idle: '题库尚未同步，可点“刷新题库”'
+            };
+            html += '<p id="hw-bank-sync-status" class="hw-bank-sync-status">' + esc(syncMessages[remoteSyncStatus] || '') + '</p>';
+        }
+
         html += '<div class="hw-grid">';
         ASSIGNMENTS.forEach(a => {
             const configured = getConfiguredCount(a.id);
@@ -845,7 +925,8 @@
             let status = '';
             if (r) status = '已完成：<b>' + r.total + ' / ' + r.full + ' 分</b>';
             else if (configured >= QUESTION_DEFS.length) status = '<span class="hw-ok">题库已就绪，可开始</span>';
-            else status = '<span class="hw-warn">已配置 ' + configured + '/' + QUESTION_DEFS.length + ' 题</span>';
+            else status = '<span class="hw-warn">已配置 ' + configured + '/' + QUESTION_DEFS.length + ' 题' +
+                (configured === 0 ? '，请核对上方“题库定位”或点击刷新题库' : '') + '</span>';
             const actionable = teacher || configured > 0;
             html += '<div class="hw-card">'
                 + '<div class="hw-card-head"><h4>' + esc(a.name) + '</h4><span class="hw-card-tag">' + esc(a.tag) + '</span></div>'
@@ -3440,6 +3521,7 @@
         normalizeBankContextKey: normalizeBankContextKey,
         migrateBankContexts: migrateBankContexts,
         bankContextKey: contextKey,
+        bankContextInfo: bankContextInfo,
         getContextBank: getContextBank,
         mergeBankPack: mergeBankPack,
         buildExportHTML: function () {
