@@ -19,19 +19,22 @@
     <script src="../app.js"></script>
     <script src="../homework.js"></script>
     <script>
-        (function () {
+        (async function () {
             const lines = [];
             let pass = 0, fail = 0;
             function ok(cond, msg) {
                 if (cond) { pass++; lines.push('PASS ' + msg); }
                 else { fail++; lines.push('FAIL ' + msg); }
             }
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
             function setClass(cls, school) {
                 window.__testUser = { school: school || '测试学校', majorClass: cls, name: '测试学生', saved: true };
             }
             try {
                 const T = window.HomeworkAppTest;
                 ok(!!T, 'HomeworkAppTest loaded');
+                window.getSavedUserInfo = function () { return window.__testUser; };
+                if (typeof chordAppState !== 'undefined') chordAppState.userInfo = window.__testUser;
 
                 ok(T.normalizeClassName('2026级音乐学1班') === '2026级音乐学班', '音乐学1班归入同年级音乐学班');
                 ok(T.normalizeClassName('2026级音乐学2班') === '2026级音乐学班', '音乐学2班归入同年级音乐学班');
@@ -64,6 +67,34 @@
                     '旧班级键迁移为共享题库键');
                 ok(oldBank.contexts['测试学校|2026级音乐学卓越班'].questions['A1::single'].xml === 'z',
                     '音乐学卓越班题库不被合并');
+
+                // 学生自助刷新：清本机题库缓存后重新拉取站点包
+                ok(typeof HomeworkApp.refreshBank === 'function', '提供学生端刷新题库入口');
+                window.confirm = function () { return true; };
+                window.alert = function () { };
+                localStorage.removeItem('listening_hw_bank_v1');
+                setClass('2026级音乐学1班');
+                window.fetch = function () {
+                    return Promise.resolve({
+                        ok: true,
+                        json: function () {
+                            return Promise.resolve({
+                                type: 'listening-homework-bank',
+                                contexts: {
+                                    '测试学校|2026级音乐学班': {
+                                        updatedAt: 99,
+                                        questions: { 'A1::single': { xml: 'fresh', updatedAt: 99 } }
+                                    }
+                                }
+                            });
+                        }
+                    });
+                };
+                HomeworkApp.refreshBank();
+                await sleep(200);
+                const refreshed = T.getContextBank(T.bankContextKey(), false);
+                ok(refreshed && refreshed.questions['A1::single'] && refreshed.questions['A1::single'].xml === 'fresh',
+                    '刷新后重新从 homework-bank.json 同步题库');
             } catch (e) {
                 fail++;
                 lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));

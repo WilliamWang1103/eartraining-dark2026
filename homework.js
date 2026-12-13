@@ -471,18 +471,51 @@
     }
 
     let remoteSynced = false;
-    function syncRemoteBank() {
-        if (remoteSynced) return;
+    let remoteSyncing = null;
+    function syncRemoteBank(force) {
+        if (remoteSyncing) {
+            // 页面刚打开时可能已有一次同步在途；强制刷新直接发起新请求，不等待旧请求
+            if (!force) return remoteSyncing;
+            remoteSyncing = null;
+        }
+        if (remoteSynced && !force) return Promise.resolve(0);
         remoteSynced = true;
-        if (typeof fetch !== 'function') return;
-        fetch('homework-bank.json', { cache: 'no-store' })
+        if (typeof fetch !== 'function') return Promise.resolve(0);
+        // 加时间戳，避开浏览器 / GitHub Pages 对同名 JSON 的缓存
+        const url = 'homework-bank.json?t=' + Date.now();
+        remoteSyncing = fetch(url, { cache: 'no-store' })
             .then(r => (r && r.ok) ? r.json() : null)
             .then(pack => {
-                if (!pack) return;
+                if (!pack) return 0;
                 const n = mergeBankPack(pack, { onlyNewer: true });
                 if (n > 0 && state.view === 'list') renderHomeworkHome();
+                return n;
             })
-            .catch(() => { /* file:// 或未部署站点包时静默忽略 */ });
+            .catch(() => 0)
+            .finally(() => { remoteSyncing = null; });
+        return remoteSyncing;
+    }
+
+    // 学生自助刷新：只清题库缓存，不删除个人信息、作业成绩和学习数据
+    function refreshBank() {
+        if (!contextKey()) {
+            alert('请先在首页填写并保存学校、专业班级和姓名，再刷新题库。');
+            return;
+        }
+        if (!confirm('将清除本机保存的作业题库缓存，并重新从网站获取最新题库。\n\n不会删除学校、班级、姓名、作业成绩和学习数据。\n\n确定继续？')) return;
+        try { localStorage.removeItem(BANK_KEY); } catch (e) { }
+        parsedCache.clear();
+        remoteSynced = false;
+        const status = $('hw-bank-refresh-status');
+        if (status) status.textContent = '正在刷新题库…';
+        syncRemoteBank(true).then(n => {
+            renderHomeworkHome();
+            setTimeout(() => {
+                alert(n > 0
+                    ? '题库已刷新：同步 ' + n + ' 道题。'
+                    : '没有获取到本题库：请核对学校 / 专业班级是否与题库一致，并确认网络正常后重试。');
+            }, 80);
+        });
     }
 
     function getParsedQuestion(aid, key) {
@@ -797,6 +830,12 @@
             html += '<p class="hw-note">' + (ctx
                 ? '作业按「学校 + 年级班级」区分；同年级音乐学1/2/3班共享音乐学班题库，音乐学卓越班独立，音乐表演班共享音乐表演班题库。'
                 : '请先在首页填写并保存学校、专业班级与姓名，再进入作业。') + '</p>';
+            if (ctx) {
+                html += '<div class="hw-bank-refresh">'
+                    + '<button class="btn" onclick="HomeworkApp.refreshBank()">🔄 题库不显示 / 不更新？刷新题库</button>'
+                    + '<span id="hw-bank-refresh-status" class="hw-bank-refresh-status"></span>'
+                    + '</div>';
+            }
         }
 
         html += '<div class="hw-grid">';
@@ -3328,6 +3367,7 @@
         rhythmInsert: handleRhythmInsert,
         rhythmUndo: rhythmUndo,
         rhythmClear: rhythmClear,
+        refreshBank: refreshBank,
         setMelodyDur: setMelodyDur,
         setMelodyKey: setMelodyKey,
         melodyInput: handleMelodyInput,

@@ -5572,6 +5572,24 @@ body {
     margin: 6px 0 12px;
 }
 
+.hw-bank-refresh {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: -2px 0 12px;
+}
+
+.hw-bank-refresh .btn {
+    padding: 7px 12px;
+    font-size: 0.76rem;
+}
+
+.hw-bank-refresh-status {
+    color: #FFB74D;
+    font-size: 0.74rem;
+}
+
 .hw-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
