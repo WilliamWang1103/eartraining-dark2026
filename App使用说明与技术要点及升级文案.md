@@ -214,6 +214,8 @@
 - `tests/exam-staff-cursor-test.html`：节奏/旋律虚线光标与定点修改（旋律/节奏模块 + 综合考试，13 条断言）。
 - `tests/homework-bank-class-test.html`：作业题库共享规则、旧题库迁移与刷新题库（18 条断言）。
 - `tests/learning-analysis-test.html`：AI学习分析的模块测试 / 综合考试 / 作业 / 风云榜单汇总与阶段性水平（12 条断言）。
+
+问题反馈、原因、修复与可复用 FAQ 见根目录 `问题反馈与处理记录.md`，可作为知识库和维护记录使用；软著申请仍需以源代码和正式软件说明书为核心材料。
 - `tests/practice-tempo-test.html`：作业答题页速度 / 节拍器 / 播放跟随（47 条断言）。
 - `tests/rhythm-triplet-test.html`：节奏三连音拍位与上传校验（20 条断言）。
 - `tests/homework-demo-test.html`：作业示例谱例解析 / 校验 / 判分（168 条断言）。
