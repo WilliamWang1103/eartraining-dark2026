@@ -55,10 +55,10 @@
                 const normalized = normalizeStudyPlan(data);
                 ok(normalized.weekStart === plan.weekStart && normalized.weekly.questionsPerDay === 10, '本周计划可恢复/规范化');
 
-                ok(teacherAuthManager.verify('112233'), '教师默认初始密码 112233 可用');
+                ok(teacherAuthManager.verify(TEACHER_DEFAULT_PASSWORD), '教师默认初始密码可用');
                 ok(!teacherAuthManager.verify('000000'), '教师错误密码不可用');
                 localStorage.setItem(TEACHER_PASSWORD_KEY, hashTeacherPassword('654321'));
-                ok(teacherAuthManager.verify('654321') && !teacherAuthManager.verify('112233'), '教师修改后新密码生效');
+                ok(teacherAuthManager.verify('654321') && !teacherAuthManager.verify(TEACHER_DEFAULT_PASSWORD), '教师修改后新密码生效');
                 localStorage.removeItem(TEACHER_PASSWORD_KEY);
             } catch (e) {
                 fail++;

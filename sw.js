@@ -1,7 +1,7 @@
 // 听音 App PWA Service Worker
 // 说明：本阶段只用于“添加到桌面”的安装条件与基础离线兜底。
 // 题库 homework-bank.json 不缓存，始终走网络，避免题库更新被旧缓存挡住。
-const CACHE_NAME = 'ear-training-shell-v20261213-6';
+const CACHE_NAME = 'ear-training-shell-v20261213-7';
 const SHELL_ASSETS = [
     './',
     './index.html',

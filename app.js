@@ -1598,7 +1598,7 @@ function updateCopyrightSchoolLabel() {
     if (el) el.textContent = '当前学校：' + getCopyrightSchool();
 }
 
-// 任课教师本机密码：默认 112233，仅保存哈希，不保存明文
+// 任课教师本机密码：默认密码由任课教师口头告知，仅保存哈希，不保存明文
 const TEACHER_PASSWORD_KEY = 'earTraining_teacherPasswordHash_v1';
 const TEACHER_DEFAULT_PASSWORD = '112233';
 function hashTeacherPassword(value) {
