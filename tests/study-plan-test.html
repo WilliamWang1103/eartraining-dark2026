@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>study-plan-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            try {
+                learningManager.clearAllData();
+                localStorage.removeItem('userInfo');
+                localStorage.removeItem('teacherModeEnabled');
+                localStorage.removeItem(TEACHER_PASSWORD_KEY);
+                const data = learningManager.init();
+                const today = new Date().toDateString();
+                data.learningRecords.interval = [
+                    { timestamp: Date.now(), date: today, correct: false },
+                    { timestamp: Date.now(), date: today, correct: false }
+                ];
+                data.learningRecords.chord = [
+                    { timestamp: Date.now(), date: today, correct: true }
+                ];
+                data.xp = 0;
+                learningManager.saveData(data);
+
+                const plan = buildSmartStudyPlan(data, { days: 3, minutes: 20, questions: 10, focus: 'interval' });
+                ok(plan.version === 1 && plan.weekStart === studyPlanWeekStartKey(), '生成当前周学习计划');
+                ok(Object.values(plan.days).filter(d => d.enabled).length === 3, '每周练习天数与选择一致');
+                ok(plan.days[new Date().getDay()].enabled, '默认计划包含今天，能反馈到今日建议');
+                ok(plan.weekly.focusType === 'interval' && plan.focusAreas[0].type === 'interval', '重点模块按薄弱项生效');
+                ok(plan.tips.length >= 3, '生成关联学习小贴士');
+
+                data.studyPlan = plan;
+                learningManager.saveData(data);
+                const status = getTodayStudyPlanStatus();
+                ok(status && status.typeName === '音程' && status.target === 10, '计划生成今日练习状态');
+                const planSuggestion = getStudyPlanHonorSuggestion();
+                ok(planSuggestion && planSuggestion.action === 'plan', '计划生成荣誉卡第二条建议');
+                ok(honorManager.suggestions()[1].action === 'plan', '荣誉卡读取计划建议');
+
+                const normalized = normalizeStudyPlan(data);
+                ok(normalized.weekStart === plan.weekStart && normalized.weekly.questionsPerDay === 10, '本周计划可恢复/规范化');
+
+                ok(teacherAuthManager.verify('112233'), '教师默认初始密码 112233 可用');
+                ok(!teacherAuthManager.verify('000000'), '教师错误密码不可用');
+                localStorage.setItem(TEACHER_PASSWORD_KEY, hashTeacherPassword('654321'));
+                ok(teacherAuthManager.verify('654321') && !teacherAuthManager.verify('112233'), '教师修改后新密码生效');
+                localStorage.removeItem(TEACHER_PASSWORD_KEY);
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail === 0 ? 'PASS ' : 'FAIL ') + pass + '/' + (pass + fail));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>

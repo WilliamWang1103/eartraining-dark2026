@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>install-guide-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="install-guide-modal" class="modal" style="display:none;">
+        <div id="install-guide-device-label"></div>
+        <div id="install-guide-steps"></div>
+        <input type="checkbox" id="install-guide-dont-show">
+        <button id="install-guide-close"></button>
+        <button id="install-guide-later"></button>
+        <button id="install-guide-primary"></button>
+        <button id="install-guide-open-btn"></button>
+    </div>
+
+    <script>
+        window.isTeacherUser = function () { return false; };
+        window.getSavedUserInfo = function () {
+            return { school: '测试学校', majorClass: '2026级音乐学3班', name: '测试学生', saved: true };
+        };
+        localStorage.setItem('userInfo', JSON.stringify(window.getSavedUserInfo()));
+    </script>
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            try {
+                ok(typeof installGuideManager === 'object', '安装引导管理器已加载');
+                ok(installGuideManager.detectDeviceFromUA('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)') === 'ios', '识别 iPhone Safari');
+                ok(installGuideManager.detectDeviceFromUA('Mozilla/5.0 (Linux; Android 13; Pixel)') === 'android', '识别 Android');
+                ok(installGuideManager.detectDeviceFromUA('Mozilla/5.0 (Linux; HarmonyOS; HUAWEI)') === 'huawei', '识别华为/鸿蒙');
+                ok(installGuideManager.detectDeviceFromUA('Mozilla/5.0 MicroMessenger/8.0') === 'wechat', '识别微信内置浏览器');
+                ok(installGuideManager.detectDeviceFromUA('Mozilla/5.0 (Macintosh; Intel Mac OS X)') === 'desktop', '识别桌面浏览器');
+                ok(installGuideManager.hasSavedUser(), '能识别已保存学生信息');
+
+                installGuideManager.state = { dismissed: false, installed: false, lastShownAt: 0 };
+                installGuideManager.saveState();
+                installGuideManager.open(true);
+                ok(document.getElementById('install-guide-modal').style.display === 'flex', '手动打开安装引导');
+                ok(document.getElementById('install-guide-steps').textContent.length > 0, '安装步骤已渲染');
+
+                document.getElementById('install-guide-dont-show').checked = true;
+                installGuideManager.close(true);
+                ok(installGuideManager.readState().dismissed === true, '勾选“下次不再显示”后持久化');
+                ok(document.getElementById('install-guide-modal').style.display === 'none', '关闭安装引导');
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail === 0 ? 'PASS ' : 'FAIL ') + pass + '/' + (pass + fail));
+            document.getElementById('out').textContent = lines.join('\n');
+        })();
+    </script>
+</body>
+
+</html>

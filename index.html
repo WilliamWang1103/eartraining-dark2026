@@ -6,6 +6,15 @@
     <meta name="viewport"
         content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>音乐听觉智能训练系统 - 和弦听辨</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" href="icons/icon-192.png">
+    <meta name="theme-color" content="#0d1820">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="听音训练">
+    <meta name="format-detection" content="telephone=no">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://unpkg.com/abcjs@6.5.2/dist/abcjs-basic-min.js"></script>
     <!-- VexFlow已移除，改用Canvas渲染 -->
@@ -31,7 +40,7 @@
         })();
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-    <link rel="stylesheet" href="styles.css?v=20261211d">
+    <link rel="stylesheet" href="styles.css?v=20261213f">
 
 </head>
 
@@ -48,16 +57,23 @@
 
 
 
-                    <!-- 学生信息模块 -->
+                    <!-- 用户信息模块 -->
                     <div class="user-info-card">
-                        <h3>学生信息</h3>
+                        <h3>用户信息</h3>
+                        <div class="form-group">
+                            <label for="user-role">身份</label>
+                            <select id="user-role" class="form-input">
+                                <option value="student">学生</option>
+                                <option value="teacher">任课教师</option>
+                            </select>
+                        </div>
                         <div class="form-group">
                             <label for="school">学校</label>
                             <input type="text" id="school" class="form-input" placeholder="请输入所在学校 / 学院">
                         </div>
                         <div class="form-group">
                             <label for="major-class">专业班级</label>
-                            <input type="text" id="major-class" class="form-input" placeholder="请输入专业班级，如 2025级音乐学3班">
+                            <input type="text" id="major-class" class="form-input" placeholder="学生填写专业班级；任课教师自动填「任课教师」">
                         </div>
                         <div class="form-group">
                             <label for="name">姓名</label>
@@ -67,8 +83,35 @@
                             <label for="teacher">指导教师</label>
                             <input type="text" id="teacher" class="form-input" placeholder="请输入指导教师姓名">
                         </div>
-                        <button id="save-user" class="btn save">保存信息</button>
+                        <div class="user-actions">
+                            <button id="save-user" class="btn save">保存信息</button>
+                            <button id="switch-user" class="btn switch-user" type="button">切换用户</button>
+                        </div>
+                        <button id="change-teacher-password" class="install-guide-entry" type="button" style="display:none;">🔑 修改教师密码</button>
                         <div id="save-status" class="save-status"></div>
+                        <button id="install-guide-open-btn" class="install-guide-entry" type="button">📲 添加到桌面</button>
+                    </div>
+
+                    <!-- 荣誉卡：等级、形象、升级建议 -->
+                    <div id="honor-card" class="honor-card honor-frame-lv1">
+                        <div class="honor-avatar-shell">
+                            <img id="honor-avatar-img" class="honor-avatar-img" alt="我的荣誉形象">
+                            <span id="honor-level-badge" class="honor-level-badge">Lv.1</span>
+                        </div>
+                        <div class="honor-main">
+                            <div id="honor-owner" class="honor-owner">用户：未填写</div>
+                            <div class="honor-title-row">
+                                <span id="honor-title" class="honor-title">闻乐 · 小成</span>
+                                <span id="honor-level-text" class="honor-level-text">Lv.1 / 8</span>
+                            </div>
+                            <div class="honor-xp-row">
+                                <div class="honor-xp-bar"><div id="honor-xp-fill" class="honor-xp-fill"></div></div>
+                                <span id="honor-xp-text" class="honor-xp-text">0/50 XP</span>
+                            </div>
+                            <div id="honor-next-text" class="honor-next-text">距「伶人」还需 50 XP</div>
+                        </div>
+                        <button id="honor-edit-btn" class="honor-edit-btn" type="button">编辑形象</button>
+                        <div id="honor-suggestions" class="honor-suggestions"></div>
                     </div>
 
                     <!-- 练习模式选择 -->
@@ -148,24 +191,18 @@
                                 <div class="smart-feature-desc">导入导出数据</div>
                             </div>
                         </div>
-                        <!-- 学习状态概览 -->
-                        <div class="learning-status">
-                            <span class="status-label">学习等级：</span>
-                            <span class="status-level" id="user-level">Lv.1 闻乐</span>
-                            <span class="status-divider">|</span>
-                            <span class="status-label">综合正确率：</span>
-                            <span class="status-accuracy" id="user-accuracy">--</span>
-                            <span class="status-divider">|</span>
-                            <span class="status-label">连续学习：</span>
-                            <span class="status-accuracy" id="user-streak">0天</span>
-                        </div>
-                        <div class="xp-progress-container">
-                            <div class="xp-progress-bar">
-                                <div class="xp-progress-fill" id="xp-progress-fill"></div>
-                            </div>
-                            <span class="xp-progress-text" id="xp-progress-text">0/50 XP</span>
-                        </div>
                     </div>
+
+                    <!-- 版权与学校标识 -->
+                    <footer class="app-copyright-footer">
+                        <div class="app-copyright-main">© 2026 音乐听觉智能训练系统 · 内蒙古民族大学音乐学院</div>
+                        <div class="app-copyright-sub">仅供个人学习与非营利教学使用，商业使用需书面授权</div>
+                        <div class="app-copyright-links">
+                            <a href="LICENSE.md" target="_blank" rel="noopener">查看授权声明</a>
+                            <span>·</span>
+                            <span id="copyright-school-label">当前学校：未填写</span>
+                        </div>
+                    </footer>
 
                 </div>
 
@@ -1900,15 +1937,197 @@
 
         <!-- 学习计划弹窗 -->
         <div id="plan-modal" class="modal" style="display: none;">
-            <div class="modal-content smart-modal" style="max-width: 500px;">
+            <div class="modal-content smart-modal plan-modal">
                 <div class="modal-header">
                     <h3><i class="fas fa-calendar-alt"></i> 学习计划</h3>
                     <button class="modal-close" onclick="closeModal('plan-modal')"><i class="fas fa-times"></i></button>
                 </div>
+                <div id="plan-notice" class="plan-notice" role="status" aria-live="polite" style="display:none;"></div>
                 <div id="plan-content" class="modal-body"></div>
                 <div class="modal-footer">
-                    <button class="modal-btn secondary" onclick="closeModal('plan-modal')">关闭</button>
-                    <button class="modal-btn primary" onclick="generateNewPlan()">生成新计划</button>
+                    <button class="modal-btn secondary" onclick="resetStudyPlanToSmart()">恢复智能推荐</button>
+                    <button class="modal-btn primary" onclick="saveStudyPlan()">保存计划</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 任课教师密码验证 -->
+        <div id="teacher-password-modal" class="modal" style="display: none;">
+            <div class="modal-content smart-modal teacher-auth-modal">
+                <div class="modal-header">
+                    <h3><i class="fas fa-key"></i> 任课教师验证</h3>
+                    <button class="modal-close" type="button" onclick="teacherAuthManager.cancel()"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="modal-body">
+                    <p id="teacher-auth-desc" class="teacher-auth-desc">任课教师身份需要密码验证。验证成功后才能切换为教师并管理作业题库。</p>
+                    <div class="form-group">
+                        <label for="teacher-password-input">教师密码</label>
+                        <input id="teacher-password-input" type="password" class="form-input" inputmode="numeric" autocomplete="current-password" placeholder="请输入任课教师密码">
+                    </div>
+                    <div id="teacher-password-error" class="teacher-auth-error"></div>
+                    <p id="teacher-password-hint" class="teacher-auth-hint">首次使用默认密码：112233；登录后可在首页修改。</p>
+                </div>
+                <div class="modal-footer">
+                    <button class="modal-btn secondary" type="button" onclick="teacherAuthManager.cancel()">取消</button>
+                    <button class="modal-btn primary" type="button" onclick="teacherAuthManager.submit()">进入教师模式</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 修改任课教师密码 -->
+        <div id="teacher-password-change-modal" class="modal" style="display: none;">
+            <div class="modal-content smart-modal teacher-auth-modal">
+                <div class="modal-header">
+                    <h3><i class="fas fa-lock"></i> 修改教师密码</h3>
+                    <button class="modal-close" type="button" onclick="closeModal('teacher-password-change-modal')"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="teacher-current-password">当前密码</label>
+                        <input id="teacher-current-password" type="password" class="form-input" inputmode="numeric" autocomplete="current-password" placeholder="请输入当前教师密码">
+                    </div>
+                    <div class="form-group">
+                        <label for="teacher-new-password">新密码</label>
+                        <input id="teacher-new-password" type="password" class="form-input" inputmode="numeric" autocomplete="new-password" placeholder="建议 6~20 位，例如 123456">
+                    </div>
+                    <div class="form-group">
+                        <label for="teacher-confirm-password">确认新密码</label>
+                        <input id="teacher-confirm-password" type="password" class="form-input" inputmode="numeric" autocomplete="new-password" placeholder="请再次输入新密码">
+                    </div>
+                    <div id="teacher-password-change-error" class="teacher-auth-error"></div>
+                    <p class="teacher-auth-hint">密码只保存在本机浏览器，用于防止学生误切换为教师身份；忘记密码需清除本机教师密码记录后恢复初始密码。</p>
+                </div>
+                <div class="modal-footer">
+                    <button class="modal-btn secondary" type="button" onclick="closeModal('teacher-password-change-modal')">取消</button>
+                    <button class="modal-btn primary" type="button" onclick="teacherAuthManager.saveChangedPassword()">保存新密码</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 荣誉形象编辑 -->
+        <div id="honor-avatar-modal" class="modal" style="display: none;">
+            <div class="modal-content smart-modal honor-avatar-modal">
+                <div class="modal-header">
+                    <h3><i class="fas fa-user-circle"></i> 编辑我的荣誉形象</h3>
+                    <button id="honor-avatar-close" class="modal-close" type="button" aria-label="关闭">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    <div class="honor-avatar-editor-preview">
+                        <img id="honor-avatar-preview" alt="形象预览">
+                        <div id="honor-avatar-upload-status" class="honor-avatar-upload-status"></div>
+                    </div>
+                    <div class="honor-avatar-controls">
+                        <label>发型
+                            <select id="honor-hair">
+                                <option value="short">短发</option>
+                                <option value="long">长发</option>
+                                <option value="ponytail">马尾</option>
+                                <option value="curly">卷发</option>
+                                <option value="hat">帽子</option>
+                            </select>
+                        </label>
+                        <label>肤色
+                            <select id="honor-skin">
+                                <option value="light">浅肤色</option>
+                                <option value="warm">暖肤色</option>
+                                <option value="tan">小麦肤色</option>
+                                <option value="deep">深肤色</option>
+                            </select>
+                        </label>
+                        <label>服装
+                            <select id="honor-outfit">
+                                <option value="uniform">校服</option>
+                                <option value="shirt">衬衫</option>
+                                <option value="hoodie">卫衣</option>
+                                <option value="stage">演出服</option>
+                            </select>
+                        </label>
+                        <label>配饰
+                            <select id="honor-accessory">
+                                <option value="headphones">耳机</option>
+                                <option value="glasses">眼镜</option>
+                                <option value="bow">领结</option>
+                                <option value="none">无</option>
+                            </select>
+                        </label>
+                        <label>服装颜色
+                            <input type="color" id="honor-outfit-color" value="#4db6ac">
+                        </label>
+                        <label>背景颜色
+                            <input type="color" id="honor-bg-color" value="#102433">
+                        </label>
+                    </div>
+                    <div class="honor-avatar-upload-row">
+                        <button id="honor-upload-btn" class="btn" type="button">📤 上传静态 / 动态形象</button>
+                        <input id="honor-avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/apng" hidden>
+                        <span class="honor-avatar-upload-hint">支持 PNG / JPG / WebP / GIF / APNG，仅保存在本机</span>
+                    </div>
+                    <p class="honor-avatar-level-hint" id="honor-avatar-level-hint"></p>
+                </div>
+                <div class="modal-footer">
+                    <button id="honor-reset-avatar" class="modal-btn secondary" type="button">恢复系统形象</button>
+                    <button id="honor-save-avatar" class="modal-btn primary" type="button">保存形象</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 欢迎回来 / 今日升级建议 -->
+        <div id="honor-welcome-modal" class="modal" style="display: none;">
+            <div class="modal-content smart-modal honor-welcome-modal">
+                <div class="modal-header">
+                    <h3><i class="fas fa-crown"></i> 欢迎回来</h3>
+                    <button id="honor-welcome-close-x" class="modal-close" type="button" aria-label="关闭">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    <div class="honor-welcome-top">
+                        <img id="honor-welcome-avatar" class="honor-welcome-avatar" alt="我的形象">
+                        <div>
+                            <div id="honor-welcome-title" class="honor-welcome-title">欢迎回来，尊敬的「闻乐 · 小成」</div>
+                            <div id="honor-welcome-level" class="honor-welcome-level">Lv.1 闻乐 · 小成</div>
+                            <div id="honor-welcome-next" class="honor-welcome-next">距「伶人」还需 50 XP</div>
+                        </div>
+                    </div>
+                    <div class="honor-welcome-tip">今天可以这样升级：</div>
+                    <div id="honor-welcome-suggestions" class="honor-welcome-suggestions"></div>
+                </div>
+                <div class="modal-footer">
+                    <button id="honor-welcome-later" class="modal-btn secondary" type="button">今日不再提示</button>
+                    <button id="honor-welcome-go" class="modal-btn primary" type="button">去完成第一项</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 添加到桌面 / 创建快捷方式引导 -->
+        <div id="install-guide-modal" class="modal" style="display: none;">
+            <div class="modal-content smart-modal install-guide-modal">
+                <div class="modal-header">
+                    <h3><i class="fas fa-mobile-alt"></i> 添加到桌面</h3>
+                    <button id="install-guide-close" class="modal-close" type="button" aria-label="关闭">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    <div class="install-guide-hero">
+                        <div class="install-guide-icon">📲</div>
+                        <div>
+                            <div class="install-guide-title">把听音训练放到桌面，下次一键打开</div>
+                            <p class="install-guide-desc">添加到桌面后，不用每次重新找网址或进入学习通翻资料。</p>
+                        </div>
+                    </div>
+                    <div id="install-guide-device-label" class="install-guide-device-label"></div>
+                    <div id="install-guide-steps" class="install-guide-steps"></div>
+                    <label class="install-guide-check">
+                        <input type="checkbox" id="install-guide-dont-show">
+                        <span>下次不再显示</span>
+                    </label>
+                </div>
+                <div class="modal-footer">
+                    <button id="install-guide-later" class="modal-btn secondary" type="button">稍后再说</button>
+                    <button id="install-guide-primary" class="modal-btn primary" type="button">知道了，去添加</button>
                 </div>
             </div>
         </div>
@@ -1922,9 +2141,11 @@
                             class="fas fa-times"></i></button>
                 </div>
                 <div class="modal-body" style="text-align:center;">
+                    <img id="levelup-avatar" class="levelup-avatar" alt="荣誉形象">
                     <div class="levelup-icon">🎉</div>
                     <div class="levelup-title" id="levelup-title">晋升为「乐师」</div>
                     <div class="levelup-desc" id="levelup-desc">恭喜！你的境界已提升</div>
+                    <div class="levelup-unlock" id="levelup-unlock"></div>
                 </div>
                 <div class="modal-footer">
                     <button class="modal-btn primary" onclick="closeModal('levelup-modal')">继续学习</button>
@@ -1933,9 +2154,9 @@
         </div>
 
         <!-- 所有 JavaScript 逻辑已移至 app.js -->
-        <script src="app.js?v=20261211d"></script>
+        <script src="app.js?v=20261213f"></script>
         <!-- 综合考试 · 作业模块（依赖 app.js 的公共组件与 MusicXmlCore） -->
-        <script src="homework.js?v=20261211d"></script>
+        <script src="homework.js?v=20261213f"></script>
     </div>
 
     <script>

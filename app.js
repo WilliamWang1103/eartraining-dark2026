@@ -1576,17 +1576,186 @@ const pageManager = {
     }
 };
 
-// 学生信息管理
+// 版权与学校标识（首页 / 成绩导出共用）
+const APP_COPYRIGHT_INFO = {
+    year: 2026,
+    owner: '音乐听觉智能训练系统',
+    school: '内蒙古民族大学音乐学院',
+    notice: '仅供个人学习与非营利教学使用，商业使用需书面授权'
+};
+
+function getCopyrightSchool() {
+    try {
+        const ui = JSON.parse(localStorage.getItem('userInfo') || 'null');
+        return String((ui && ui.school) || APP_COPYRIGHT_INFO.school).trim() || APP_COPYRIGHT_INFO.school;
+    } catch (e) {
+        return APP_COPYRIGHT_INFO.school;
+    }
+}
+
+function updateCopyrightSchoolLabel() {
+    const el = document.getElementById('copyright-school-label');
+    if (el) el.textContent = '当前学校：' + getCopyrightSchool();
+}
+
+// 任课教师本机密码：默认 112233，仅保存哈希，不保存明文
+const TEACHER_PASSWORD_KEY = 'earTraining_teacherPasswordHash_v1';
+const TEACHER_DEFAULT_PASSWORD = '112233';
+function hashTeacherPassword(value) {
+    let hash = 2166136261;
+    const text = String(value == null ? '' : value);
+    for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return 'h' + (hash >>> 0).toString(16);
+}
+
+const teacherAuthManager = {
+    unlocked: false,
+    _success: null,
+    _cancel: null,
+
+    hasCustomPassword() {
+        try { return !!localStorage.getItem(TEACHER_PASSWORD_KEY); } catch (e) { return false; }
+    },
+
+    storedHash() {
+        try {
+            return localStorage.getItem(TEACHER_PASSWORD_KEY) || hashTeacherPassword(TEACHER_DEFAULT_PASSWORD);
+        } catch (e) {
+            return hashTeacherPassword(TEACHER_DEFAULT_PASSWORD);
+        }
+    },
+
+    verify(value) {
+        return hashTeacherPassword(value) === this.storedHash();
+    },
+
+    lock() {
+        this.unlocked = false;
+        this._success = null;
+        this._cancel = null;
+    },
+
+    require(success, cancel) {
+        if (this.unlocked) {
+            if (success) success();
+            return;
+        }
+        this._success = success || null;
+        this._cancel = cancel || null;
+        const input = document.getElementById('teacher-password-input');
+        const modal = document.getElementById('teacher-password-modal');
+        const error = document.getElementById('teacher-password-error');
+        const hint = document.getElementById('teacher-password-hint');
+        if (input) input.value = '';
+        if (error) error.textContent = '';
+        if (hint) hint.style.display = this.hasCustomPassword() ? 'none' : 'block';
+        if (modal) modal.style.display = 'flex';
+        setTimeout(() => { if (input) input.focus(); }, 30);
+    },
+
+    submit() {
+        const input = document.getElementById('teacher-password-input');
+        const error = document.getElementById('teacher-password-error');
+        if (!this.verify(input ? input.value : '')) {
+            if (error) error.textContent = '密码不正确，请重试';
+            if (input) { input.value = ''; input.focus(); }
+            return;
+        }
+        const modal = document.getElementById('teacher-password-modal');
+        if (modal) modal.style.display = 'none';
+        this.unlocked = true;
+        const cb = this._success;
+        this._success = null;
+        this._cancel = null;
+        if (cb) cb();
+    },
+
+    cancel() {
+        const modal = document.getElementById('teacher-password-modal');
+        if (modal) modal.style.display = 'none';
+        const cb = this._cancel;
+        this._success = null;
+        this._cancel = null;
+        if (cb) cb();
+    },
+
+    openChangePassword() {
+        this.require(() => {
+            const modal = document.getElementById('teacher-password-change-modal');
+            ['teacher-current-password', 'teacher-new-password', 'teacher-confirm-password'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+            const error = document.getElementById('teacher-password-change-error');
+            if (error) error.textContent = '';
+            if (modal) modal.style.display = 'flex';
+        });
+    },
+
+    saveChangedPassword() {
+        const current = (document.getElementById('teacher-current-password') || {}).value || '';
+        const next = (document.getElementById('teacher-new-password') || {}).value || '';
+        const confirm = (document.getElementById('teacher-confirm-password') || {}).value || '';
+        const error = document.getElementById('teacher-password-change-error');
+        if (!this.verify(current)) { if (error) error.textContent = '当前密码不正确'; return; }
+        if (next.length < 4 || next.length > 20) { if (error) error.textContent = '新密码请设置为 4~20 位'; return; }
+        if (next !== confirm) { if (error) error.textContent = '两次输入的新密码不一致'; return; }
+        try { localStorage.setItem(TEACHER_PASSWORD_KEY, hashTeacherPassword(next)); }
+        catch (e) { if (error) error.textContent = '密码保存失败，请检查浏览器存储权限'; return; }
+        const modal = document.getElementById('teacher-password-change-modal');
+        if (modal) modal.style.display = 'none';
+        this.unlocked = true;
+        if (typeof userManager !== 'undefined') userManager.showSaveStatus('教师密码已更新', 'success');
+        setTimeout(() => { if (typeof userManager !== 'undefined') userManager.hideSaveStatus(); }, 1800);
+    }
+};
+
+// 用户信息管理
 const userManager = {
+    currentRole() {
+        const roleEl = document.getElementById('user-role');
+        if (roleEl) return roleEl.value === 'teacher' ? 'teacher' : 'student';
+        const classEl = document.getElementById('major-class');
+        return classEl && classEl.value.trim() === '任课教师' ? 'teacher' : 'student';
+    },
+
+    syncRoleForm(role) {
+        const roleEl = document.getElementById('user-role');
+        const classEl = document.getElementById('major-class');
+        if (roleEl && role !== 'teacher' && role !== 'student') role = roleEl.value;
+        if (roleEl) roleEl.value = role;
+        const pwdBtn = document.getElementById('change-teacher-password');
+        if (pwdBtn) pwdBtn.style.display = role === 'teacher' ? 'inline-flex' : 'none';
+        if (!classEl) return;
+        if (role === 'teacher') {
+            classEl.value = '任课教师';
+            classEl.readOnly = true;
+        } else {
+            classEl.readOnly = false;
+            if (classEl.value.trim() === '任课教师') classEl.value = '';
+        }
+    },
+
     saveUserInfo() {
         const school = document.getElementById('school').value.trim();
-        const majorClass = document.getElementById('major-class').value.trim();
+        const role = this.currentRole();
+        if (role === 'teacher' && typeof teacherAuthManager !== 'undefined' && !teacherAuthManager.unlocked) {
+            teacherAuthManager.require(() => this.saveUserInfo());
+            return;
+        }
+        this.syncRoleForm(role);
+        const majorClassEl = document.getElementById('major-class');
         const name = document.getElementById('name').value.trim();
         const teacher = document.getElementById('teacher').value.trim();
-        if (!school || !majorClass || !name || !teacher) { this.showSaveStatus('请填写所有学生信息！', 'error'); return; }
+        // 教师身份沿用原有「专业班级 = 任课教师」判定，避免出卷/作业权限失效。
+        const majorClass = role === 'teacher' ? '任课教师' : majorClassEl.value.trim();
+        if (!school || !majorClass || !name || !teacher) { this.showSaveStatus('请填写所有用户信息！', 'error'); return; }
 
         // 同步到所有模块的用户信息
-        const userInfo = { school, majorClass, name, teacher, saved: true };
+        const userInfo = { school, majorClass, name, teacher, role, saved: true };
         chordAppState.userInfo = { ...userInfo };
         singleAppState.userInfo = { ...userInfo };
         intervalAppState.userInfo = { ...userInfo };
@@ -1594,8 +1763,22 @@ const userManager = {
         melodyAppState.userInfo = { ...userInfo };
 
         localStorage.setItem('userInfo', JSON.stringify(userInfo));
-        this.showSaveStatus('信息已保存', 'success');
-        setTimeout(() => { this.hideSaveStatus(); }, 500);
+        try {
+            if (role === 'teacher') localStorage.setItem('teacherModeEnabled', '1');
+            else localStorage.removeItem('teacherModeEnabled');
+        } catch (e) { }
+        updateCopyrightSchoolLabel();
+        this.showSaveStatus(role === 'teacher' ? '任课教师信息已保存 · 荣誉卡自动满级' : '信息已保存', 'success');
+        setTimeout(() => { this.hideSaveStatus(); }, 700);
+        // 切换用户后，荣誉形象按新用户重新加载；同一用户只刷新，不丢形象。
+        if (typeof honorManager !== 'undefined') honorManager.onUserChanged();
+        // 首次/新设备保存信息后，提示添加到桌面；勾选“下次不再显示”后不再自动弹出
+        setTimeout(() => {
+            if (typeof installGuideManager !== 'undefined') installGuideManager.open(false);
+        }, 450);
+        setTimeout(() => {
+            if (typeof honorManager !== 'undefined') honorManager.scheduleWelcome();
+        }, 1400);
     },
     loadUserInfo() {
         const savedInfo = localStorage.getItem('userInfo');
@@ -1618,10 +1801,36 @@ const userManager = {
                 document.getElementById('major-class').value = userInfo.majorClass || '';
                 document.getElementById('name').value = userInfo.name || '';
                 document.getElementById('teacher').value = userInfo.teacher || '';
-                this.showSaveStatus('已加载保存的学生信息', 'success');
+                const role = userInfo.role || (userInfo.majorClass === '任课教师' ? 'teacher' : 'student');
+                this.syncRoleForm(role);
+                updateCopyrightSchoolLabel();
+                this.showSaveStatus('已加载保存的用户信息', 'success');
                 setTimeout(() => this.hideSaveStatus(), 2000);
             } catch (e) { console.error('加载用户信息失败:', e); }
         }
+    },
+    switchUser() {
+        if (!confirm('切换用户会清空本机保存的用户信息，学习记录仍保留。确定切换吗？')) return;
+        if (typeof teacherAuthManager !== 'undefined') teacherAuthManager.lock();
+        try {
+            localStorage.removeItem('userInfo');
+            localStorage.removeItem('teacherModeEnabled');
+        } catch (e) { }
+        ['school', 'major-class', 'name', 'teacher'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) { el.value = ''; el.readOnly = false; }
+        });
+        this.syncRoleForm('student');
+        const userInfo = { school: '', majorClass: '', name: '', teacher: '', role: 'student', saved: false };
+        chordAppState.userInfo = { ...userInfo };
+        singleAppState.userInfo = { ...userInfo };
+        intervalAppState.userInfo = { ...userInfo };
+        rhythmAppState.userInfo = { ...userInfo };
+        melodyAppState.userInfo = { ...userInfo };
+        updateCopyrightSchoolLabel();
+        if (typeof honorManager !== 'undefined') honorManager.onUserChanged();
+        this.showSaveStatus('已切换用户，请填写新用户信息', 'success');
+        setTimeout(() => this.hideSaveStatus(), 2400);
     },
     showSaveStatus(message, type) {
         const statusEl = document.getElementById('save-status');
@@ -1633,7 +1842,783 @@ const userManager = {
     }
 };
 
-// ==================== 核心功能函数 ====================
+// 添加到桌面 / 创建快捷方式引导
+const installGuideManager = {
+    KEY: 'earTraining_installGuide_v1',
+    state: { dismissed: false, installed: false, lastShownAt: 0 },
+    deferredPrompt: null,
+    _autoTimer: null,
+
+    init() {
+        this.state = this.readState();
+        if (this.isStandalone()) {
+            this.state.installed = true;
+            this.saveState();
+            this.hideEntry();
+            return;
+        }
+        this.bind();
+        if (this.hasSavedUser()) this.scheduleAutoShow();
+    },
+
+    readState() {
+        try {
+            const raw = localStorage.getItem(this.KEY);
+            const data = raw ? JSON.parse(raw) : null;
+            return Object.assign({ dismissed: false, installed: false, lastShownAt: 0 }, data || {});
+        } catch (e) {
+            return { dismissed: false, installed: false, lastShownAt: 0 };
+        }
+    },
+
+    saveState() {
+        try { localStorage.setItem(this.KEY, JSON.stringify(this.state)); } catch (e) { }
+    },
+
+    isStandalone() {
+        try {
+            return window.matchMedia('(display-mode: standalone)').matches
+                || window.matchMedia('(display-mode: fullscreen)').matches
+                || navigator.standalone === true;
+        } catch (e) {
+            return false;
+        }
+    },
+
+    hasSavedUser() {
+        try {
+            const ui = JSON.parse(localStorage.getItem('userInfo') || 'null');
+            return !!(ui && ui.name && ui.majorClass);
+        } catch (e) {
+            return false;
+        }
+    },
+
+    detectDeviceFromUA(ua) {
+        const s = String(ua || '');
+        const iPad = /iPad/.test(s) || (/Macintosh/.test(s) && navigator.maxTouchPoints > 1);
+        if (/MicroMessenger|wxwork|WeCom|Lark|DingTalk|QQ\//i.test(s)) return 'wechat';
+        if (/iPhone|iPad|iPod/i.test(s) || iPad) return 'ios';
+        if (/HarmonyOS|HuaweiBrowser|HUAWEI/i.test(s)) return 'huawei';
+        if (/Android/i.test(s)) return 'android';
+        return 'desktop';
+    },
+
+    detectDevice() {
+        return this.detectDeviceFromUA(navigator.userAgent || '');
+    },
+
+    bind() {
+        const openBtn = document.getElementById('install-guide-open-btn');
+        if (openBtn) openBtn.addEventListener('click', () => this.open(true));
+        const closeBtn = document.getElementById('install-guide-close');
+        if (closeBtn) closeBtn.addEventListener('click', () => this.close(true));
+        const laterBtn = document.getElementById('install-guide-later');
+        if (laterBtn) laterBtn.addEventListener('click', () => this.close(true));
+        const primaryBtn = document.getElementById('install-guide-primary');
+        if (primaryBtn) primaryBtn.addEventListener('click', () => this.primaryAction());
+
+        window.addEventListener('beforeinstallprompt', event => {
+            event.preventDefault();
+            this.deferredPrompt = event;
+            this.render();
+        });
+        window.addEventListener('appinstalled', () => {
+            this.deferredPrompt = null;
+            this.state.installed = true;
+            this.state.dismissed = true;
+            this.saveState();
+            this.hideEntry();
+            this.close(false);
+        });
+    },
+
+    scheduleAutoShow() {
+        clearTimeout(this._autoTimer);
+        this._autoTimer = setTimeout(() => this.open(false), 700);
+    },
+
+    open(manual) {
+        if (this.isStandalone()) return;
+        if (!manual && (this.state.dismissed || this.state.installed)) return;
+        if (!manual && !this.hasSavedUser()) return;
+        // 自动引导只在首页出现；用户已经开始练习时不要打断
+        if (!manual) {
+            const home = document.getElementById('home-page');
+            if (!home || !home.classList.contains('active')) return;
+        }
+        const modal = document.getElementById('install-guide-modal');
+        if (!modal || modal.style.display === 'flex') return;
+        this.render();
+        const checkbox = document.getElementById('install-guide-dont-show');
+        if (checkbox) checkbox.checked = false;
+        modal.style.display = 'flex';
+        this.state.lastShownAt = Date.now();
+        this.saveState();
+    },
+
+
+
+    render() {
+        const device = this.detectDevice();
+        const label = document.getElementById('install-guide-device-label');
+        const steps = document.getElementById('install-guide-steps');
+        const primary = document.getElementById('install-guide-primary');
+        if (!steps) return;
+
+        const labels = {
+            ios: 'iPhone / iPad · Safari',
+            android: 'Android · Chrome',
+            huawei: '华为 / 鸿蒙浏览器',
+            wechat: '微信 / 学习通等内嵌浏览器',
+            desktop: '电脑浏览器'
+        };
+        if (label) label.textContent = labels[device] || '当前设备';
+
+        const step = (n, text) => `<div class="install-guide-step"><span class="install-guide-step-num">${n}</span><span>${text}</span></div>`;
+        let html = '';
+        if (device === 'ios') {
+            html = step(1, '点击 Safari 底部（或顶部）的 <strong>分享</strong> 按钮')
+                + step(2, '在菜单中向下找到 <strong>“添加到主屏幕”</strong>')
+                + step(3, '点击右上角 <strong>“添加”</strong>，桌面就会出现“听音训练”图标')
+                + '<p class="install-guide-tip">Safari 不支持网页一键安装，请按上面步骤操作。</p>';
+        } else if (device === 'huawei') {
+            html = step(1, '打开华为 / 鸿蒙系统浏览器的菜单')
+                + step(2, '选择 <strong>“添加到桌面”</strong> 或 <strong>“添加到主屏幕”</strong>')
+                + step(3, '确认后从桌面打开“听音训练”')
+                + '<p class="install-guide-tip">不同鸿蒙版本的菜单名称可能不同；如果找不到，可改用 Edge 浏览器。</p>';
+        } else if (device === 'android') {
+            html = step(1, '点击浏览器右上角的 <strong>“⋮”</strong> 菜单')
+                + step(2, '选择 <strong>“添加到主屏幕”</strong> 或 <strong>“安装应用”</strong>')
+                + step(3, '点击“添加 / 安装”，以后从桌面直接打开')
+                + '<p class="install-guide-tip">如果出现系统安装提示，也可以直接点击“安装”。</p>';
+        } else if (device === 'wechat') {
+            html = step(1, '点击右上角 <strong>“…”</strong>')
+                + step(2, '选择 <strong>“在浏览器中打开”</strong>')
+                + step(3, '在系统浏览器中再按对应设备的步骤添加到桌面')
+                + '<p class="install-guide-tip">微信 / 学习通内嵌浏览器不能直接创建桌面图标。</p>';
+        } else {
+            html = step(1, '先看地址栏右侧有没有 <strong>安装</strong> 小图标（显示器 / 向下箭头样式）；有的话直接点击它。')
+                + step(2, '没有图标时，点击右上角 <strong>“⋮”</strong> → <strong>“保存并分享”</strong>（旧版 Chrome 是“更多工具”）→ <strong>“安装页面为应用”</strong> 或 <strong>“创建快捷方式”</strong>')
+                + step(3, '如果只看到 <strong>“创建快捷方式”</strong>，选择它也可以；创建后从桌面、开始菜单或 <strong>chrome://apps</strong> 打开')
+                + '<p class="install-guide-tip">Chrome 版本不同，菜单名称可能略有差异；没有地址栏安装图标不代表失败，请按菜单路径操作。</p>';
+        }
+        steps.innerHTML = html;
+
+        if (primary) {
+            primary.textContent = this.deferredPrompt ? '立即添加到桌面' : '知道了，去添加';
+            primary.disabled = false;
+        }
+    },
+
+    async primaryAction() {
+        if (this.deferredPrompt) {
+            const prompt = this.deferredPrompt;
+            this.deferredPrompt = null;
+            try {
+                prompt.prompt();
+                const choice = await prompt.userChoice;
+                if (choice && choice.outcome === 'accepted') {
+                    this.state.installed = true;
+                    this.state.dismissed = true;
+                    this.saveState();
+                    this.hideEntry();
+                    this.close(false);
+                    return;
+                }
+            } catch (e) { /* 某些浏览器取消安装时抛错，继续展示步骤 */ }
+            this.render();
+            return;
+        }
+        this.close(true);
+    },
+
+    close(saveCheckbox) {
+        const modal = document.getElementById('install-guide-modal');
+        const checkbox = document.getElementById('install-guide-dont-show');
+        if (saveCheckbox && checkbox && checkbox.checked) {
+            this.state.dismissed = true;
+            this.saveState();
+        }
+        if (modal) modal.style.display = 'none';
+        // 安装引导关闭后再安排“欢迎回来”，避免两个弹窗同时出现
+        if (typeof honorManager !== 'undefined') {
+            setTimeout(() => honorManager.scheduleWelcome(), 800);
+        }
+    },
+
+    hideEntry() {
+        const btn = document.getElementById('install-guide-open-btn');
+        if (btn) btn.style.display = 'none';
+    }
+};
+
+function registerAppServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (!/^https?:$/.test(location.protocol)) return;
+    navigator.serviceWorker.register('sw.js').catch(err => {
+        console.warn('Service Worker 注册失败（不影响正常使用）', err);
+    });
+}
+
+// ==================== 荣誉系统（等级卡 / 形象 / 欢迎回来 / XP 建议） ====================
+const HONOR_PROFILE_KEY = 'earTraining_honorProfile_v1';
+const HONOR_PROFILE_SCOPED_PREFIX = 'earTraining_honorProfile_v1::';
+const HONOR_DB_NAME = 'earTrainingHonorDB';
+const HONOR_DB_STORE = 'avatarBlobs';
+const HONOR_SKIN_COLORS = { light: '#f2d5c0', warm: '#d8a47f', tan: '#b87b50', deep: '#7a4e35' };
+const HONOR_LEVEL_UNLOCKS = {
+    1: '基础圆环与初始称号牌',
+    2: '青蓝边框与等级徽章',
+    3: '乐工蓝边框与音符角标',
+    4: '银色边框与静态光晕',
+    5: '金色边框与称号牌描边',
+    6: '发光边框与轻量粒子',
+    7: '桂冠边框与星轨光环',
+    8: '皇冠边框与满级光环'
+};
+
+const honorManager = {
+    profile: null,
+    draftAvatar: null,
+    _avatarObjectUrl: null,
+    _welcomeTimer: null,
+    _profileKey: '',
+
+    defaultProfile() {
+        return {
+            avatar: {
+                mode: 'generated', hair: 'short', skin: 'warm', outfit: 'uniform',
+                accessory: 'headphones', outfitColor: '#4db6ac', bgColor: '#102433',
+                assetId: '', mime: '', animated: false, dataUrl: ''
+            },
+            welcome: { lastShownDate: '' }
+        };
+    },
+
+    init() {
+        this.profile = this.loadProfile();
+        this._profileKey = this.profileKey();
+        // 首次迁移/新用户初始化时落盘，避免旧全局配置已清除但当前用户还没保存。
+        this.saveProfile();
+        this.bind();
+        this.render();
+        this.scheduleWelcome();
+    },
+
+    userRecord() {
+        try {
+            return JSON.parse(localStorage.getItem('userInfo') || 'null') || {};
+        } catch (e) {
+            return {};
+        }
+    },
+
+    userName() {
+        return String(this.userRecord().name || '').trim() || '未填写';
+    },
+
+    isTeacher() {
+        try { return typeof isTeacherUser === 'function' && isTeacherUser(); }
+        catch (e) { return false; }
+    },
+
+    identityKey() {
+        const ui = this.userRecord();
+        const name = String(ui.name || '').trim();
+        const className = String(ui.majorClass || '').trim();
+        if (!name && !className) return 'guest';
+        const role = this.isTeacher() ? 'teacher' : 'student';
+        return [role, String(ui.school || '').trim(), className, name].join('|');
+    },
+
+    profileKey() {
+        return HONOR_PROFILE_SCOPED_PREFIX + encodeURIComponent(this.identityKey());
+    },
+
+    loadProfile() {
+        const base = this.defaultProfile();
+        const key = this.profileKey();
+        try {
+            let raw = localStorage.getItem(key);
+            // 兼容旧版全局形象：只迁移给当前已保存用户，迁移后清掉旧键，避免下一个用户继承。
+            if (!raw && this.identityKey() !== 'guest') {
+                raw = localStorage.getItem(HONOR_PROFILE_KEY);
+                if (raw) {
+                    try { localStorage.removeItem(HONOR_PROFILE_KEY); } catch (e) { }
+                }
+            }
+            const saved = JSON.parse(raw || 'null');
+            if (saved && typeof saved === 'object') {
+                base.avatar = Object.assign(base.avatar, saved.avatar || {});
+                base.welcome = Object.assign(base.welcome, saved.welcome || {});
+            }
+        } catch (e) { }
+        return base;
+    },
+
+    saveProfile() {
+        try { localStorage.setItem(this.profileKey(), JSON.stringify(this.profile)); } catch (e) { }
+    },
+
+    // 用户保存/切换后重新加载对应形象；同一用户重复保存只刷新卡片，不丢形象。
+    onUserChanged() {
+        const nextKey = this.profileKey();
+        this.closeAvatarEditor();
+        this.closeWelcome();
+        if (nextKey === this._profileKey) {
+            this.render();
+            return;
+        }
+        this._profileKey = nextKey;
+        this.profile = this.loadProfile();
+        this.render();
+        this.scheduleWelcome();
+    },
+
+    bind() {
+        const edit = document.getElementById('honor-edit-btn');
+        if (edit) edit.addEventListener('click', () => this.openAvatarEditor());
+        const avatarShell = document.querySelector('.honor-avatar-shell');
+        if (avatarShell) {
+            avatarShell.style.cursor = 'pointer';
+            avatarShell.title = '点击编辑荣誉形象';
+            avatarShell.addEventListener('click', () => this.openAvatarEditor());
+        }
+        const close = document.getElementById('honor-avatar-close');
+        if (close) close.addEventListener('click', () => this.closeAvatarEditor());
+        const save = document.getElementById('honor-save-avatar');
+        if (save) save.addEventListener('click', () => this.saveAvatarEditor());
+        const reset = document.getElementById('honor-reset-avatar');
+        if (reset) reset.addEventListener('click', () => this.resetAvatarEditor());
+        const uploadBtn = document.getElementById('honor-upload-btn');
+        const fileInput = document.getElementById('honor-avatar-file');
+        if (uploadBtn && fileInput) {
+            uploadBtn.addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', () => this.handleAvatarFile(fileInput.files && fileInput.files[0]));
+        }
+        ['honor-hair', 'honor-skin', 'honor-outfit', 'honor-accessory', 'honor-outfit-color', 'honor-bg-color'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('input', () => this.readAvatarControls());
+        });
+        const wc = document.getElementById('honor-welcome-close-x');
+        if (wc) wc.addEventListener('click', () => this.closeWelcome());
+        const wl = document.getElementById('honor-welcome-later');
+        if (wl) wl.addEventListener('click', () => this.closeWelcome());
+        const wg = document.getElementById('honor-welcome-go');
+        if (wg) wg.addEventListener('click', () => this.goFirstSuggestion());
+    },
+
+    hasSavedUser() {
+        try {
+            const ui = JSON.parse(localStorage.getItem('userInfo') || 'null');
+            return !!(ui && ui.name && ui.majorClass);
+        } catch (e) { return false; }
+    },
+
+    levelInfo() {
+        // 任课教师身份直接展示最高荣誉称号，不写入学生 XP 数据，也不伪造学习记录。
+        if (this.isTeacher()) {
+            return getLevelInfo(LEVEL_CONFIG[LEVEL_CONFIG.length - 1].xpRequired);
+        }
+        const data = (typeof learningManager !== 'undefined') ? learningManager.init() : { xp: 0 };
+        return getLevelInfo(data.xp || 0);
+    },
+
+    frameClass(level) {
+        return 'honor-frame-lv' + Math.max(1, Math.min(8, Number(level) || 1));
+    },
+
+    render() {
+        const info = this.levelInfo();
+        const card = document.getElementById('honor-card');
+        if (!card) return;
+        const isTeacher = this.isTeacher();
+        card.classList.toggle('honor-teacher', isTeacher);
+        for (let i = 1; i <= 8; i++) card.classList.remove('honor-frame-lv' + i);
+        card.classList.add(this.frameClass(info.level));
+        const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        set('honor-owner', '用户：' + this.userName());
+        set('honor-title', info.name + ' · ' + info.sublevel);
+        set('honor-level-badge', 'Lv.' + info.level);
+        set('honor-level-text', 'Lv.' + info.level + ' / 8' + (isTeacher ? ' · 任课教师' : ''));
+        // 显示累计 XP，同时保留当前等级内进度；升级后本级会从 0 开始，不能让用户误以为总 XP 归零。
+        set('honor-xp-text', info.nextName
+            ? ('累计 ' + info.xp + ' XP · 本级 ' + info.currentXp + '/' + info.nextLevelXp)
+            : ('累计 ' + info.xp + ' XP · 已满级'));
+        set('honor-next-text', isTeacher
+            ? '任课教师专享 · 最高荣誉称号'
+            : (info.nextName ? ('距「' + info.nextName + '」还需 ' + (info.nextLevelXp - info.currentXp) + ' XP') : '已满级 · 大司乐'));
+        const fill = document.getElementById('honor-xp-fill');
+        if (fill) fill.style.width = info.progress + '%';
+        this.renderSuggestions();
+        this.applyAvatar();
+    },
+
+
+
+    suggestions() {
+        const info = this.levelInfo();
+        if (this.isTeacher()) {
+            return [
+                { action: 'report', title: '查看班级学习分析', text: '了解班级薄弱环节与阶段水平', xp: 0 },
+                { action: 'homework', title: '检查听辨作业', text: '进入综合考试 → 作业查看或布置', xp: 0 }
+            ];
+        }
+        const planSuggestion = typeof getStudyPlanHonorSuggestion === 'function' ? getStudyPlanHonorSuggestion() : null;
+        if (!info.nextName) {
+            return [
+                { action: 'home', title: '已满级 · 大司乐', text: '保持练习，挑战更高正确率和榜单名次', xp: 0 },
+                planSuggestion || { action: 'exam', title: '去参加一次综合考试', text: '保持状态，刷新自己的最好成绩', xp: 0 }
+            ];
+        }
+        const gap = Math.max(1, info.nextLevelXp - info.currentXp);
+        let weakest = 'single';
+        try {
+            const stats = learningManager.getLearningStats();
+            const rows = Object.entries(stats.accuracyByType || {})
+                .filter(([, v]) => v && v.total > 0)
+                .sort((a, b) => a[1].rate - b[1].rate);
+            if (rows.length) weakest = rows[0][0];
+        } catch (e) { }
+        const names = { single: '单音', interval: '音程', chord: '和弦', rhythm: '节奏', melody: '旋律' };
+        const count = Math.max(1, Math.ceil(gap / 2));
+        return [
+            {
+                action: weakest,
+                title: '练' + (names[weakest] || '单音') + '：答对 ' + count + ' 题',
+                text: '约 +' + (count * 2) + ' XP，' + (count * 2 >= gap ? '可升级' : '继续积累'),
+                xp: count * 2
+            },
+            planSuggestion || (gap <= 10
+                ? { action: 'exam', title: '完成一次测试（90% 以上）', text: '可获 +10 XP', xp: 10 }
+                : { action: 'daily', title: '完成今日学习目标', text: '可获 +20 XP', xp: 20 })
+        ];
+    },
+
+    renderSuggestions() {
+        const root = document.getElementById('honor-suggestions');
+        if (!root) return;
+        root.innerHTML = this.suggestions().map((s, i) =>
+            '<button type="button" class="honor-suggestion" data-action="' + s.action + '">'
+            + '<span class="honor-suggestion-index">' + (i + 1) + '</span>'
+            + '<span class="honor-suggestion-copy"><strong>' + s.title + '</strong><em>' + s.text + '</em></span>'
+            + '<span class="honor-suggestion-arrow">›</span></button>'
+        ).join('');
+        root.querySelectorAll('[data-action]').forEach(btn =>
+            btn.addEventListener('click', () => this.goAction(btn.getAttribute('data-action'))));
+    },
+
+    goAction(action) {
+        if (action === 'daily') {
+            this.closeWelcome();
+            if (typeof showSignInModal === 'function') showSignInModal();
+            return;
+        }
+        if (action === 'home') {
+            this.closeWelcome();
+            if (typeof pageManager !== 'undefined') pageManager.switchToPage('home-page');
+            return;
+        }
+        if (action === 'plan') {
+            this.closeWelcome();
+            if (typeof showStudyPlan === 'function') showStudyPlan();
+            const modal = document.getElementById('plan-modal');
+            if (modal) modal.style.display = 'flex';
+            return;
+        }
+        if (action === 'report') {
+            this.closeWelcome();
+            if (typeof showLearningPathModal === 'function') showLearningPathModal();
+            return;
+        }
+        if (action === 'homework') {
+            this.closeWelcome();
+            if (typeof pageManager !== 'undefined') pageManager.switchToPage('comprehensive-exam-page');
+            if (typeof showExamTab === 'function') showExamTab('homework');
+            return;
+        }
+        if (action === 'exam') {
+            this.closeWelcome();
+            if (typeof pageManager !== 'undefined') pageManager.switchToPage('comprehensive-exam-page');
+            return;
+        }
+        const map = { single: 'single-page', interval: 'interval-page', chord: 'chord-page', rhythm: 'rhythm-page', melody: 'melody-page' };
+        this.closeWelcome();
+        if (map[action] && typeof pageManager !== 'undefined') pageManager.switchToPage(map[action]);
+    },
+
+    scheduleWelcome() {
+        clearTimeout(this._welcomeTimer);
+        this._welcomeTimer = setTimeout(() => this.showWelcomeIfNeeded(), 1600);
+    },
+
+    showWelcomeIfNeeded() {
+        if (!this.profile || !this.hasSavedUser()) return;
+        const home = document.getElementById('home-page');
+        if (!home || !home.classList.contains('active')) return;
+        const installModal = document.getElementById('install-guide-modal');
+        if (installModal && installModal.style.display === 'flex') {
+            this._welcomeTimer = setTimeout(() => this.showWelcomeIfNeeded(), 2500);
+            return;
+        }
+        const today = new Date().toLocaleDateString('zh-CN');
+        if (this.profile.welcome.lastShownDate === today) return;
+        const modal = document.getElementById('honor-welcome-modal');
+        if (!modal) return;
+        const info = this.levelInfo();
+        const list = this.suggestions();
+        const isTeacher = this.isTeacher();
+        const title = document.getElementById('honor-welcome-title');
+        const level = document.getElementById('honor-welcome-level');
+        const next = document.getElementById('honor-welcome-next');
+        const sug = document.getElementById('honor-welcome-suggestions');
+        if (title) title.textContent = '欢迎回来，尊敬的「' + this.userName() + '」';
+        if (level) level.textContent = 'Lv.' + info.level + ' ' + info.name + ' · ' + info.sublevel + (isTeacher ? ' · 任课教师' : '');
+        if (next) next.textContent = isTeacher
+            ? '任课教师专享 · 最高荣誉称号'
+            : (info.nextName
+                ? '距「' + info.nextName + '」还需 ' + (info.nextLevelXp - info.currentXp) + ' XP'
+                : '已满级 · 大司乐');
+        if (sug) {
+            sug.innerHTML = list.map((s, i) =>
+                '<div class="honor-welcome-suggestion"><b>' + (i + 1) + '.</b> ' + s.title + ' <span>' + s.text + '</span></div>'
+            ).join('');
+        }
+        this.profile.welcome.lastShownDate = today;
+        this.saveProfile();
+        modal.style.display = 'flex';
+        this.applyAvatar();
+    },
+
+    closeWelcome() {
+        const modal = document.getElementById('honor-welcome-modal');
+        if (modal) modal.style.display = 'none';
+    },
+
+    goFirstSuggestion() {
+        const list = this.suggestions();
+        if (list.length) this.goAction(list[0].action);
+        else this.closeWelcome();
+    },
+
+    /* ---------- 形象：系统生成 / 上传静态、动态 ---------- */
+    applyAvatar() {
+        const src = this.avatarSource();
+        ['honor-avatar-img', 'honor-welcome-avatar', 'honor-avatar-preview', 'levelup-avatar'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el && src) el.src = src;
+        });
+    },
+
+    avatarSource() {
+        const a = this.profile.avatar;
+        if (a.mode === 'upload' && a.dataUrl) return a.dataUrl;
+        if (a.mode === 'upload' && a.assetId) {
+            this.loadAvatarBlob(a.assetId).then(blob => {
+                if (!blob) return;
+                if (this._avatarObjectUrl) URL.revokeObjectURL(this._avatarObjectUrl);
+                this._avatarObjectUrl = URL.createObjectURL(blob);
+                ['honor-avatar-img', 'honor-welcome-avatar', 'honor-avatar-preview', 'levelup-avatar'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.src = this._avatarObjectUrl;
+                });
+            });
+        }
+        return this.generatedAvatarSvg(a);
+    },
+
+    generatedAvatarSvg(a) {
+        const skin = HONOR_SKIN_COLORS[a.skin] || HONOR_SKIN_COLORS.warm;
+        const hairColor = a.hair === 'long' ? '#3b2a24' : '#2b2320';
+        const outfit = a.outfitColor || '#4db6ac';
+        const bg = a.bgColor || '#102433';
+        const outfitDetail = {
+            uniform: '<path d="M104 176 L128 196 L152 176" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="4"/>',
+            shirt: '<path d="M112 174 L128 190 L144 174" fill="none" stroke="rgba(255,255,255,0.72)" stroke-width="4"/>',
+            hoodie: '<path d="M96 190 Q128 210 160 190" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="5"/>',
+            stage: '<path d="M88 184 Q128 218 168 184" fill="none" stroke="#ffd966" stroke-width="5"/>'
+        }[a.outfit] || '';
+        const hair = {
+            short: '<path d="M78 105 Q78 52 128 52 Q178 52 178 105 Q166 82 128 80 Q90 82 78 105Z" fill="' + hairColor + '"/>',
+            long: '<path d="M76 108 Q76 48 128 48 Q180 48 180 108 L188 190 L162 190 Q172 128 166 96 Q150 80 128 80 Q106 80 90 96 Q84 128 94 190 L68 190Z" fill="' + hairColor + '"/>',
+            ponytail: '<path d="M78 105 Q78 52 128 52 Q178 52 178 105 Q166 82 128 80 Q90 82 78 105Z" fill="' + hairColor + '"/><circle cx="184" cy="112" r="20" fill="' + hairColor + '"/>',
+            curly: '<path d="M72 108 Q68 54 128 50 Q188 54 184 108 Q174 82 156 86 Q162 68 146 72 Q138 58 126 76 Q112 60 108 78 Q92 68 94 90 Q82 82 72 108Z" fill="' + hairColor + '"/>',
+            hat: '<path d="M76 104 Q76 58 128 58 Q180 58 180 104Z" fill="#ffb347"/><rect x="64" y="98" width="128" height="16" rx="8" fill="#e0a030"/>'
+        }[a.hair] || '';
+        const accessory = {
+            headphones: '<path d="M64 126 Q64 54 128 54 Q192 54 192 126" fill="none" stroke="#80cbc4" stroke-width="10"/><rect x="52" y="118" width="18" height="42" rx="9" fill="#80cbc4"/><rect x="186" y="118" width="18" height="42" rx="9" fill="#80cbc4"/>',
+            glasses: '<circle cx="106" cy="122" r="16" fill="none" stroke="#263238" stroke-width="5"/><circle cx="150" cy="122" r="16" fill="none" stroke="#263238" stroke-width="5"/><path d="M122 122H134" stroke="#263238" stroke-width="5"/>',
+            bow: '<path d="M128 178 L106 166 L106 190Z" fill="#ffd966"/><path d="M128 178 L150 166 L150 190Z" fill="#ffd966"/><circle cx="128" cy="178" r="5" fill="#ffb347"/>',
+            none: ''
+        }[a.accessory] || '';
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">'
+            + '<rect width="256" height="256" rx="52" fill="' + bg + '"/>'
+            + '<circle cx="128" cy="128" r="110" fill="rgba(255,255,255,0.07)" stroke="rgba(255,217,102,0.65)" stroke-width="5"/>'
+            + '<path d="M52 232 Q58 172 128 172 Q198 172 204 232Z" fill="' + outfit + '"/>'
+            + outfitDetail
+            + '<circle cx="128" cy="118" r="52" fill="' + skin + '"/>'
+            + '<circle cx="106" cy="122" r="5" fill="#2b2320"/><circle cx="150" cy="122" r="5" fill="#2b2320"/>'
+            + '<path d="M114 145 Q128 154 142 145" fill="none" stroke="#8d4b3c" stroke-width="4" stroke-linecap="round"/>'
+            + hair + accessory + '</svg>';
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    },
+
+    openAvatarEditor() {
+        if (!this.profile) this.profile = this.loadProfile();
+        this.draftAvatar = Object.assign({}, this.profile.avatar);
+        this.fillAvatarControls();
+        this.setAvatarEditorStatus('');
+        const level = this.levelInfo();
+        const hint = document.getElementById('honor-avatar-level-hint');
+        if (hint) hint.textContent = '当前 Lv.' + level.level + ' ' + level.name + ' · 等级边框/光环会叠加在形象外侧';
+        const modal = document.getElementById('honor-avatar-modal');
+        if (modal) modal.style.display = 'flex';
+        this.previewDraftAvatar();
+    },
+
+    fillAvatarControls() {
+        const a = this.draftAvatar || this.profile.avatar;
+        const set = (id, value) => { const el = document.getElementById(id); if (el && value != null) el.value = value; };
+        set('honor-hair', a.hair);
+        set('honor-skin', a.skin);
+        set('honor-outfit', a.outfit);
+        set('honor-accessory', a.accessory);
+        set('honor-outfit-color', a.outfitColor);
+        set('honor-bg-color', a.bgColor);
+    },
+
+    readAvatarControls() {
+        if (!this.draftAvatar) this.draftAvatar = Object.assign({}, this.profile.avatar);
+        const get = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+        this.draftAvatar.mode = 'generated';
+        this.draftAvatar.hair = get('honor-hair') || 'short';
+        this.draftAvatar.skin = get('honor-skin') || 'warm';
+        this.draftAvatar.outfit = get('honor-outfit') || 'uniform';
+        this.draftAvatar.accessory = get('honor-accessory') || 'none';
+        this.draftAvatar.outfitColor = get('honor-outfit-color') || '#4db6ac';
+        this.draftAvatar.bgColor = get('honor-bg-color') || '#102433';
+        this.previewDraftAvatar();
+    },
+
+    previewDraftAvatar() {
+        const a = this.draftAvatar || this.profile.avatar;
+        const img = document.getElementById('honor-avatar-preview');
+        if (!img) return;
+        if (a.mode === 'upload' && a.dataUrl) { img.src = a.dataUrl; return; }
+        if (a.mode === 'upload' && a.assetId) {
+            this.loadAvatarBlob(a.assetId).then(blob => {
+                if (blob) {
+                    if (this._avatarObjectUrl) URL.revokeObjectURL(this._avatarObjectUrl);
+                    this._avatarObjectUrl = URL.createObjectURL(blob);
+                    img.src = this._avatarObjectUrl;
+                }
+            });
+            return;
+        }
+        img.src = this.generatedAvatarSvg(a);
+    },
+
+    setAvatarEditorStatus(text) {
+        const el = document.getElementById('honor-avatar-upload-status');
+        if (el) el.textContent = text || '';
+    },
+
+    handleAvatarFile(file) {
+        if (!file) return;
+        if (!/^image\/(png|jpeg|webp|gif|apng)$/i.test(file.type)) {
+            this.setAvatarEditorStatus('不支持该格式，请选择 PNG / JPG / WebP / GIF / APNG');
+            return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            this.setAvatarEditorStatus('图片过大（上限 5MB），请压缩或更换图片');
+            return;
+        }
+        const id = 'avatar_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        const animated = /gif|apng|webp/i.test(file.type);
+        this.putAvatarBlob(id, file).then(() => {
+            if (!this.draftAvatar) this.draftAvatar = Object.assign({}, this.profile.avatar);
+            this.draftAvatar.mode = 'upload';
+            this.draftAvatar.assetId = id;
+            this.draftAvatar.mime = file.type;
+            this.draftAvatar.animated = animated;
+            this.draftAvatar.dataUrl = '';
+            if (this._avatarObjectUrl) URL.revokeObjectURL(this._avatarObjectUrl);
+            this._avatarObjectUrl = URL.createObjectURL(file);
+            const img = document.getElementById('honor-avatar-preview');
+            if (img) img.src = this._avatarObjectUrl;
+            this.setAvatarEditorStatus(animated ? '已选择动态形象（保存后生效）' : '已选择静态形象（保存后生效）');
+        }).catch(() => {
+            if (animated) {
+                this.setAvatarEditorStatus('动态图片存储失败，请换一张较小的图片');
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                if (!this.draftAvatar) this.draftAvatar = Object.assign({}, this.profile.avatar);
+                this.draftAvatar.mode = 'upload';
+                this.draftAvatar.assetId = '';
+                this.draftAvatar.dataUrl = reader.result;
+                this.draftAvatar.animated = false;
+                const img = document.getElementById('honor-avatar-preview');
+                if (img) img.src = reader.result;
+                this.setAvatarEditorStatus('已选择静态形象（保存后生效）');
+            };
+            reader.readAsDataURL(file);
+        });
+    },
+
+    saveAvatarEditor() {
+        if (!this.draftAvatar) return;
+        this.profile.avatar = Object.assign({}, this.draftAvatar);
+        this.saveProfile();
+        this.applyAvatar();
+        this.closeAvatarEditor();
+        this.render();
+    },
+
+    closeAvatarEditor() {
+        const modal = document.getElementById('honor-avatar-modal');
+        if (modal) modal.style.display = 'none';
+    },
+
+    resetAvatarEditor() {
+        this.draftAvatar = this.defaultProfile().avatar;
+        this.fillAvatarControls();
+        this.previewDraftAvatar();
+        this.setAvatarEditorStatus('已恢复系统生成形象，点击“保存形象”生效');
+    },
+
+    openAvatarDB() {
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) { reject(new Error('IndexedDB 不可用')); return; }
+            const req = indexedDB.open(HONOR_DB_NAME, 1);
+            req.onupgradeneeded = () => {
+                if (!req.result.objectStoreNames.contains(HONOR_DB_STORE)) req.result.createObjectStore(HONOR_DB_STORE);
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error || new Error('IndexedDB 打开失败'));
+        });
+    },
+
+    putAvatarBlob(id, blob) {
+        return this.openAvatarDB().then(db => new Promise((resolve, reject) => {
+            const tx = db.transaction(HONOR_DB_STORE, 'readwrite');
+            tx.objectStore(HONOR_DB_STORE).put(blob, id);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        }));
+    },
+
+    loadAvatarBlob(id) {
+        return this.openAvatarDB().then(db => new Promise((resolve, reject) => {
+            const tx = db.transaction(HONOR_DB_STORE, 'readonly');
+            const req = tx.objectStore(HONOR_DB_STORE).get(id);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+        })).catch(() => null);
+    }
+};
 
 function initChordPiano() {
     const piano = document.getElementById('piano-chord');
@@ -3222,6 +4207,10 @@ function initPracticeInstructionsToggle() {
 function init() {
     // 默认自动加载上次保存的学生信息，避免每次重复输入
     userManager.loadUserInfo();
+    updateCopyrightSchoolLabel();
+    installGuideManager.init();
+    registerAppServiceWorker();
+    honorManager.init();
     initHomePage();
     initPracticeInstructionsToggle();
     initChordPage();
@@ -3269,6 +4258,25 @@ function initHomePage() {
         });
     });
     const saveBtn = document.getElementById('save-user'); if (saveBtn) saveBtn.addEventListener('click', function () { userManager.saveUserInfo(); });
+    const switchBtn = document.getElementById('switch-user'); if (switchBtn) switchBtn.addEventListener('click', function () { userManager.switchUser(); });
+    const roleSelect = document.getElementById('user-role');
+    if (roleSelect) roleSelect.addEventListener('change', function () {
+        const selected = this.value === 'teacher' ? 'teacher' : 'student';
+        if (selected === 'teacher' && typeof teacherAuthManager !== 'undefined' && !teacherAuthManager.unlocked) {
+            teacherAuthManager.require(
+                () => userManager.syncRoleForm('teacher'),
+                () => { roleSelect.value = 'student'; userManager.syncRoleForm('student'); }
+            );
+            return;
+        }
+        userManager.syncRoleForm(selected);
+    });
+    const pwdBtn = document.getElementById('change-teacher-password');
+    if (pwdBtn) pwdBtn.addEventListener('click', function () { teacherAuthManager.openChangePassword(); });
+    const pwdInput = document.getElementById('teacher-password-input');
+    if (pwdInput) pwdInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') teacherAuthManager.submit(); });
+    const changePwdInput = document.getElementById('teacher-confirm-password');
+    if (changePwdInput) changePwdInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') teacherAuthManager.saveChangedPassword(); });
 }
 
 // 初始化调式选择器
@@ -6060,12 +7068,12 @@ function handleSingleSubmitAnswer() {
             }, 2000);
         }
     } else {
-        // 练习模式下显示详细反馈
+        // 练习模式下显示详细反馈，并提示本次获得 XP
         if (isCorrect) {
-            updateSingleStatus(`🎉 恭喜你答对了！正确答案：${singleAppState.pianoSelection}`);
+            updateSingleStatus(`🎉 恭喜你答对了！正确答案：${singleAppState.pianoSelection}（练习 +${XP_RULES.practiceCorrect} XP）`);
         } else {
             const correctAnswer = singleAppState.lastQuestion.join(' + ');
-            updateSingleStatus(`❌ 答错了！你的答案：${singleAppState.pianoSelection}，正确答案：${correctAnswer}`);
+            updateSingleStatus(`❌ 答错了！你的答案：${singleAppState.pianoSelection}，正确答案：${correctAnswer}（参与练习 +${XP_RULES.wrong} XP）`);
         }
     }
 }
@@ -12300,11 +13308,29 @@ function captureElementAsImage(elementSelector, fileNamePrefix, onSuccess, onErr
     element.style.height = 'auto';
     element.style.overflow = 'visible';
     element.style.overflowY = 'visible';
+    let copyrightNode = null;
     const restoreStyles = () => {
         element.style.height = prevHeight;
         element.style.overflow = prevOverflow;
         element.style.overflowY = prevOverflowY;
+        if (copyrightNode && copyrightNode.parentNode) copyrightNode.parentNode.removeChild(copyrightNode);
+        copyrightNode = null;
     };
+
+    // 成绩截图统一附加版权与学校标识；作业报告自身已有同款页脚时不重复添加
+    if (!element.querySelector('.hw-copyright-footer')) {
+        copyrightNode = document.createElement('div');
+        copyrightNode.className = 'export-copyright-watermark';
+        const line1 = document.createElement('div');
+        line1.className = 'export-copyright-main';
+        line1.textContent = '© ' + APP_COPYRIGHT_INFO.year + ' ' + APP_COPYRIGHT_INFO.owner + ' · ' + APP_COPYRIGHT_INFO.school;
+        const line2 = document.createElement('div');
+        line2.className = 'export-copyright-sub';
+        line2.textContent = '当前学校：' + getCopyrightSchool() + ' · ' + APP_COPYRIGHT_INFO.notice;
+        copyrightNode.appendChild(line1);
+        copyrightNode.appendChild(line2);
+        element.appendChild(copyrightNode);
+    }
 
     // 文件名（含时间戳）
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -12436,6 +13462,21 @@ function captureMelodyPageScreenshot() {
 const learningManager = {
     STORAGE_KEY: 'earTraining_learningData',
 
+    // 学习数据按「学校 + 专业班级 + 姓名」精确隔离；姓名差一个字也不能共用 XP。
+    identityKey() {
+        let ui = {};
+        try { ui = JSON.parse(localStorage.getItem('userInfo') || 'null') || {}; } catch (e) { }
+        const name = String(ui.name || '').trim();
+        const className = String(ui.majorClass || '').trim();
+        if (!name && !className) return 'guest';
+        return [String(ui.school || '').trim(), className, name].join('|');
+    },
+
+    storageKey() {
+        const identity = this.identityKey();
+        return identity === 'guest' ? this.STORAGE_KEY : this.STORAGE_KEY + '::' + encodeURIComponent(identity);
+    },
+
     // 初始化学习数据结构
     init() {
         let data = this.loadData();
@@ -12480,6 +13521,8 @@ const learningManager = {
             },
             adaptiveLevel: adaptiveLevel,
             assessmentHistory: [],  // 测试 / 综合考试 / 作业的结构化成绩
+            dailyGoals: {},
+            studyPlan: null,        // 可编辑学习计划（周计划 + 每日安排）
             xp: 0                   // 累计经验值（学习等级，只升不降）
         };
     },
@@ -12550,11 +13593,27 @@ const learningManager = {
         return data;
     },
 
-    // 加载数据
+    // 加载数据（必要时把旧版全局数据迁移给当前用户一次）
     loadData() {
         try {
-            const data = localStorage.getItem(this.STORAGE_KEY);
-            return data ? JSON.parse(data) : null;
+            const key = this.storageKey();
+            const raw = localStorage.getItem(key);
+            if (raw) {
+                // 当前用户已有独立数据时，旧全局键不应再留给下一个相似姓名继承。
+                if (key !== this.STORAGE_KEY) {
+                    try { localStorage.removeItem(this.STORAGE_KEY); } catch (e) { }
+                }
+                return JSON.parse(raw);
+            }
+            if (key !== this.STORAGE_KEY) {
+                const legacy = localStorage.getItem(this.STORAGE_KEY);
+                if (legacy) {
+                    localStorage.setItem(key, legacy);
+                    try { localStorage.removeItem(this.STORAGE_KEY); } catch (e) { }
+                    return JSON.parse(legacy);
+                }
+            }
+            return null;
         } catch (e) {
             console.error('加载学习数据失败:', e);
             return null;
@@ -12564,7 +13623,7 @@ const learningManager = {
     // 保存数据
     saveData(data) {
         try {
-            localStorage.setItem(this.STORAGE_KEY, JSON.stringify(data));
+            localStorage.setItem(this.storageKey(), JSON.stringify(data));
             return true;
         } catch (e) {
             console.error('保存学习数据失败:', e);
@@ -12628,6 +13687,10 @@ const learningManager = {
         this.addXp(data, record);
 
         this.saveData(data);
+        // 练习/测试答题后立即刷新首页荣誉卡，避免回到首页仍显示旧 XP。
+        if (typeof updateLearningStatus === 'function') {
+            try { updateLearningStatus(); } catch (e) { console.warn('刷新学习状态失败', e); }
+        }
     },
 
     // 记录一次完整测评（模块测试 / 综合考试 / 作业）
@@ -12963,9 +14026,12 @@ const learningManager = {
         return suggestions;
     },
 
-    // 清除所有学习数据
+    // 清除当前用户学习数据（同时清掉旧全局键，避免下次迁移回来）
     clearAllData() {
-        localStorage.removeItem(this.STORAGE_KEY);
+        try {
+            localStorage.removeItem(this.storageKey());
+            localStorage.removeItem(this.STORAGE_KEY);
+        } catch (e) { }
     },
 
     // 导出学习数据
@@ -13635,10 +14701,26 @@ function checkLevelUp(beforeXp, afterXp) {
 
 // 显示晋升提示弹窗
 function showLevelUpModal(levelInfo) {
+    // 任课教师荣誉卡固定为满级，不再弹学生式升级提示。
+    if (typeof honorManager !== 'undefined' && typeof honorManager.isTeacher === 'function' && honorManager.isTeacher()) return;
     const title = document.getElementById('levelup-title');
     const desc = document.getElementById('levelup-desc');
     if (title) title.textContent = `晋升为「${levelInfo.name}」`;
     if (desc) desc.textContent = `恭喜！你的境界提升至 Lv.${levelInfo.level} ${levelInfo.name} · ${levelInfo.sublevel}`;
+    const avatar = document.getElementById('levelup-avatar');
+    if (avatar && typeof honorManager !== 'undefined') {
+        const src = honorManager.avatarSource();
+        if (src) avatar.src = src;
+    }
+    const unlock = document.getElementById('levelup-unlock');
+    if (unlock) {
+        const cosmetic = (typeof HONOR_LEVEL_UNLOCKS !== 'undefined' && HONOR_LEVEL_UNLOCKS[levelInfo.level])
+            ? ('解锁装扮：' + HONOR_LEVEL_UNLOCKS[levelInfo.level] + '。')
+            : '';
+        unlock.textContent = cosmetic + (levelInfo.nextName
+            ? `新目标：距「${levelInfo.nextName}」还需 ${levelInfo.nextLevelXp - levelInfo.currentXp} XP`
+            : '已解锁满级荣誉 · 大司乐');
+    }
     const modal = document.getElementById('levelup-modal');
     if (modal) modal.style.display = 'flex';
 }
@@ -13706,6 +14788,8 @@ function updateLearningStatus() {
     // 连续学习天数（基于真实学习记录，非签到）
     const streakEl = document.getElementById('user-streak');
     if (streakEl) streakEl.textContent = calculateStudyStreak(data) + '天';
+
+    if (typeof honorManager !== 'undefined' && honorManager.profile) honorManager.render();
 }
 
 // 测评成绩概览 HTML
@@ -14541,6 +15625,8 @@ function showDailyGoals() {
                         <button class="goal-option active" data-type="chord">和弦</button>
                         <button class="goal-option" data-type="interval">音程</button>
                         <button class="goal-option" data-type="single">单音</button>
+                        <button class="goal-option" data-type="rhythm">节奏</button>
+                        <button class="goal-option" data-type="melody">旋律</button>
                     </div>
                 </div>
                 <p class="goal-tip">💡 提示：建议选择适合当前水平的目标，循序渐进</p>
@@ -14559,7 +15645,7 @@ function showDailyGoals() {
         const accuracy = progress > 0 ? Math.round((correctCount / progress) * 100) : 0;
         const questionsGoal = existingGoal.questions || 20;
         const accuracyGoal = existingGoal.accuracy || 80;
-        const typeNames = { chord: '和弦', interval: '音程', single: '单音' };
+        const typeNames = { chord: '和弦', interval: '音程', single: '单音', rhythm: '节奏', melody: '旋律' };
         const typesText = (existingGoal.types || []).map(t => typeNames[t]).join('、');
 
         const questionsPercent = Math.min(100, Math.round((progress / questionsGoal) * 100));
@@ -14667,6 +15753,21 @@ function saveDailyGoal() {
         types: selectedTypes,
         createdAt: Date.now()
     };
+
+    // 每日目标也反向同步到本周计划：保持“周计划-每日安排-今日目标”一致。
+    if (data.studyPlan && data.studyPlan.version === 1) {
+        const dayKey = new Date().getDay();
+        const planDay = data.studyPlan.days && data.studyPlan.days[dayKey];
+        if (planDay) {
+            planDay.enabled = true;
+            if (selectedTypes[0]) planDay.type = selectedTypes[0];
+            planDay.minutes = planDay.minutes || data.studyPlan.weekly.minutesPerDay || 30;
+            planDay.task = selectedTypes[0] ? '今日目标 · ' + (STUDY_PLAN_TYPE_NAMES[selectedTypes[0]] || selectedTypes[0]) : planDay.task;
+            data.studyPlan.weekly.questionsPerDay = parseInt(selectedQuestions);
+            data.studyPlan.weekly.accuracy = parseInt(selectedAccuracy);
+            data.studyPlan.tips = studyPlanTips(data.studyPlan, studyPlanStats(data));
+        }
+    }
 
     learningManager.saveData(data);
     alert('🎯 目标设定成功！开始练习吧！');
@@ -15081,161 +16182,487 @@ function getDailyKnowledge(container) {
 
 // ==================== 学习计划功能 ====================
 
-// 显示学习计划
+// 显示学习计划（可编辑：周计划 → 每日安排 → 重点方向 → 小贴士）
 function showStudyPlan() {
     const container = document.getElementById('plan-content');
     if (!container) return;
-
+    hidePlanNotice();
     const data = learningManager.init();
-    const plan = generateStudyPlan(data);
+    const plan = normalizeStudyPlan(data);
+    container.innerHTML = renderStudyPlanEditor(plan, data);
+    setupGoalOptions();
+    setupStudyPlanEditorEvents();
+}
 
-    container.innerHTML = `
+// 学习计划提示条：避免“点了没反应”或提示滚出视口
+let planNoticeTimer = null;
+function showPlanNotice(message, type, duration) {
+    const el = document.getElementById('plan-notice');
+    if (!el) return;
+    clearTimeout(planNoticeTimer);
+    el.textContent = message || '';
+    el.className = 'plan-notice' + (type ? ' ' + type : '');
+    el.style.display = message ? 'block' : 'none';
+    if (message && duration !== 0) {
+        planNoticeTimer = setTimeout(() => {
+            el.style.display = 'none';
+        }, duration || 6000);
+    }
+}
+
+function hidePlanNotice() {
+    const el = document.getElementById('plan-notice');
+    if (el) { clearTimeout(planNoticeTimer); el.style.display = 'none'; el.textContent = ''; }
+}
+
+function studyPlanSummaryText(plan) {
+    const activeDays = Object.values(plan.days || {}).filter(d => d && d.enabled).length;
+    const focusName = STUDY_PLAN_TYPE_NAMES[plan.weekly && plan.weekly.focusType] || '智能选择';
+    return '本周 ' + activeDays + ' 天 / 每次 ' + (plan.weekly && plan.weekly.minutesPerDay || 30) + ' 分钟 / 每日 ' + (plan.weekly && plan.weekly.questionsPerDay || 20) + ' 题 / 重点 ' + focusName;
+}
+
+
+const STUDY_PLAN_TYPE_NAMES = { single: '单音', interval: '音程', chord: '和弦', rhythm: '节奏', melody: '旋律' };
+const STUDY_PLAN_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const STUDY_PLAN_DAY_LABELS = { 0: '周日', 1: '周一', 2: '周二', 3: '周三', 4: '周四', 5: '周五', 6: '周六' };
+
+function studyPlanDateKey(date) {
+    const d = date instanceof Date ? date : new Date(date);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function studyPlanWeekStartKey(date) {
+    const d = new Date(date || Date.now());
+    const day = d.getDay();
+    d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day));
+    return studyPlanDateKey(d);
+}
+
+function studyPlanStats(data) {
+    const stats = {};
+    for (const type of Object.keys(STUDY_PLAN_TYPE_NAMES)) {
+        const records = (data && data.learningRecords && data.learningRecords[type]) || [];
+        const correct = records.filter(r => r.correct).length;
+        stats[type] = { total: records.length, accuracy: records.length ? Math.round((correct / records.length) * 100) : 0 };
+    }
+    return stats;
+}
+
+function studyPlanPickFocus(stats, preferred) {
+    if (preferred && preferred !== 'auto' && stats[preferred]) return preferred;
+    const rows = Object.entries(stats)
+        .filter(([, s]) => s.total > 0)
+        .sort((a, b) => a[1].accuracy - b[1].accuracy || b[1].total - a[1].total);
+    return rows.length ? rows[0][0] : 'single';
+}
+
+
+function studyPlanFocusAreas(stats, focusType) {
+    const rows = Object.entries(stats).sort((a, b) => {
+        if (a[1].total === 0 && b[1].total !== 0) return 1;
+        if (a[1].total !== 0 && b[1].total === 0) return -1;
+        return a[1].accuracy - b[1].accuracy;
+    });
+    return rows.map(([type, s]) => {
+        const isFocus = type === focusType;
+        const priority = isFocus ? '优先突破' : s.total === 0 ? '待开始' : s.accuracy >= 85 ? '保持' : s.accuracy >= 60 ? '加强' : '重点';
+        const priorityColor = isFocus ? '#ffd966' : s.total === 0 ? '#78909c' : s.accuracy >= 85 ? '#4db6ac' : s.accuracy >= 60 ? '#ffb347' : '#e74c3c';
+        return {
+            type,
+            name: STUDY_PLAN_TYPE_NAMES[type] || type,
+            total: s.total,
+            accuracy: s.accuracy,
+            priority,
+            priorityColor,
+            desc: s.total > 0 ? '正确率 ' + s.accuracy + '% · ' + priority : '暂无记录 · 建议从基础开始',
+            selected: isFocus
+        };
+    });
+}
+
+function studyPlanDayPattern(count, today) {
+    const patterns = { 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 4, 5], 6: [1, 2, 3, 4, 5, 6], 7: [1, 2, 3, 4, 5, 6, 0] };
+    let days = (patterns[count] || patterns[5]).slice();
+    // 计划必须能反馈到今天：若推荐日不含今天，用今天替换最后一个练习日。
+    if (today !== undefined && today !== null && days.indexOf(today) < 0) {
+        days[days.length - 1] = today;
+        days = Array.from(new Set(days));
+    }
+    return days;
+}
+
+function studyPlanTips(plan, stats) {
+    const weekly = plan.weekly || {};
+    const activeDays = Object.values(plan.days || {}).filter(d => d && d.enabled).length || weekly.daysPerWeek || 5;
+    const focusType = weekly.focusType || studyPlanPickFocus(stats, weekly.focus);
+    const focusName = STUDY_PLAN_TYPE_NAMES[focusType] || '单音';
+    const focus = stats[focusType] || { accuracy: 0, total: 0 };
+    const tips = [];
+    tips.push(focus.total > 0
+        ? '🎯 优先突破' + focusName + '：当前正确率 ' + focus.accuracy + '%，本周至少安排 2 次专项练习。'
+        : '🎯 先用 2~3 次短练习找到薄弱模块，建立听辨信心。');
+    tips.push('⏱ 每次 ' + (weekly.minutesPerDay || 30) + ' 分钟，分成“热身 5 分钟 + 专项 15 分钟 + 复盘 5 分钟”更容易坚持。');
+    if (activeDays >= 6) tips.push('🌿 本周练习 6~7 天，至少留半天休息，避免听觉疲劳。');
+    else if (activeDays <= 3) tips.push('📅 本周练习天数较少，优先保证练习日不缺席，再逐步增加。');
+    else tips.push('📅 保持规律比一次练很久更有效，建议固定在同一时间段练习。');
+    tips.push('📝 每次结束前复习 1~2 道错题，并完成今日目标；达成目标会反馈到荣誉卡第二条建议。');
+    return tips.slice(0, 4);
+}
+
+function buildSmartStudyPlan(data, options) {
+    const o = options || {};
+    const stats = studyPlanStats(data);
+    const daysPerWeek = Math.min(7, Math.max(1, Number(o.days) || 5));
+    const minutesPerDay = Math.min(120, Math.max(5, Number(o.minutes) || 30));
+    const questionsPerDay = Math.min(100, Math.max(5, Number(o.questions) || 20));
+    const focusMode = o.focus || 'auto';
+    const focusType = studyPlanPickFocus(stats, focusMode);
+    const others = Object.keys(stats)
+        .filter(type => type !== focusType)
+        .sort((a, b) => (stats[b].total - stats[a].total) || (stats[a].accuracy - stats[b].accuracy));
+    const secondary = others[0] || (focusType === 'single' ? 'interval' : 'single');
+    const activeDays = studyPlanDayPattern(daysPerWeek, new Date().getDay());
+    const days = {};
+    STUDY_PLAN_DAY_ORDER.forEach((day, index) => {
+        const enabled = activeDays.indexOf(day) >= 0;
+        const type = enabled ? (index % 3 === 1 ? secondary : focusType) : 'rest';
+        days[day] = {
+            enabled,
+            type,
+            minutes: enabled ? minutesPerDay : 0,
+            task: enabled ? (index % 3 === 1 ? '巩固 ' + (STUDY_PLAN_TYPE_NAMES[type] || type) : '重点练 ' + (STUDY_PLAN_TYPE_NAMES[type] || type)) : '休息与复盘'
+        };
+    });
+    const plan = {
+        version: 1,
+        weekStart: studyPlanWeekStartKey(),
+        updatedAt: Date.now(),
+        weekly: {
+            daysPerWeek,
+            minutesPerDay,
+            questionsPerDay,
+            accuracy: Number(o.accuracy) || 80,
+            focus: focusMode,
+            focusType
+        },
+        days,
+        focusAreas: studyPlanFocusAreas(stats, focusType),
+        tips: []
+    };
+    plan.tips = studyPlanTips(plan, stats);
+    return plan;
+}
+
+function normalizeStudyPlan(data) {
+    const saved = data && data.studyPlan;
+    const currentWeek = studyPlanWeekStartKey();
+    if (!saved || saved.version !== 1 || saved.weekStart !== currentWeek) {
+        return buildSmartStudyPlan(data);
+    }
+    const smart = buildSmartStudyPlan(data, {
+        days: saved.weekly && saved.weekly.daysPerWeek,
+        minutes: saved.weekly && saved.weekly.minutesPerDay,
+        questions: saved.weekly && saved.weekly.questionsPerDay,
+        accuracy: saved.weekly && saved.weekly.accuracy,
+        focus: saved.weekly && saved.weekly.focus
+    });
+    const plan = Object.assign({}, smart, saved);
+    plan.weekly = Object.assign({}, smart.weekly, saved.weekly || {});
+    plan.days = Object.assign({}, smart.days, saved.days || {});
+    STUDY_PLAN_DAY_ORDER.forEach(day => {
+        const fallback = smart.days[day];
+        const current = plan.days[day] || fallback;
+        plan.days[day] = {
+            enabled: !!current.enabled,
+            type: current.type || fallback.type,
+            minutes: current.enabled ? (Number(current.minutes) || fallback.minutes) : 0,
+            task: current.task || fallback.task
+        };
+    });
+    plan.weekly.focusType = plan.weekly.focusType || studyPlanPickFocus(studyPlanStats(data), plan.weekly.focus);
+    plan.focusAreas = studyPlanFocusAreas(studyPlanStats(data), plan.weekly.focusType);
+    plan.tips = studyPlanTips(plan, studyPlanStats(data));
+    return plan;
+}
+
+// 生成学习计划（保留旧调用名，返回可编辑计划对象）
+function generateStudyPlan(data) {
+    return buildSmartStudyPlan(data);
+}
+
+// 学习计划编辑器 HTML
+function renderStudyPlanEditor(plan, data) {
+    const activeDays = Object.values(plan.days).filter(d => d && d.enabled).length;
+    const focusType = plan.weekly.focusType || 'single';
+    const focusName = STUDY_PLAN_TYPE_NAMES[focusType] || '单音';
+    const focusData = studyPlanStats(data)[focusType] || { accuracy: 0, total: 0 };
+    const option = (value, current) => value === current ? ' selected' : '';
+    const typeOptions = (current) => Object.entries(STUDY_PLAN_TYPE_NAMES).map(([key, name]) =>
+        '<option value="' + key + '"' + option(key, current) + '>' + name + '</option>').join('') +
+        '<option value="rest"' + option('rest', current) + '>休息</option>';
+    const dayRows = STUDY_PLAN_DAY_ORDER.map(day => {
+        const d = plan.days[day] || { enabled: false, type: 'rest', minutes: 0, task: '' };
+        return '<div class="plan-day-row' + (d.enabled ? '' : ' rest') + '">' +
+            '<label class="plan-day-toggle"><input type="checkbox" data-plan-day="' + day + '"' + (d.enabled ? ' checked' : '') + '> ' + STUDY_PLAN_DAY_LABELS[day] + '</label>' +
+            '<select data-plan-day-type="' + day + '"' + (d.enabled ? '' : ' disabled') + '>' + typeOptions(d.type) + '</select>' +
+            '<input type="number" data-plan-day-minutes="' + day + '" min="5" max="120" step="5" value="' + (d.minutes || 0) + '"' + (d.enabled ? '' : ' disabled') + '>' +
+            '<span class="plan-day-unit">分钟</span>' +
+            '<span class="plan-day-task">' + (d.task || '') + '</span>' +
+            '</div>';
+    }).join('');
+    const focusRows = plan.focusAreas.map(area =>
+        '<button type="button" class="plan-focus-item plan-focus-selectable' + (area.selected ? ' selected' : '') + '" data-plan-focus="' + area.type + '">' +
+        '<span class="focus-type">' + area.name + '</span>' +
+        '<span class="focus-content">' + area.desc + '</span>' +
+        '<span class="focus-priority" style="background:' + area.priorityColor + '">' + area.priority + '</span>' +
+        '</button>').join('');
+    const goals = [
+        { icon: '🎯', name: '重点突破 ' + focusName, desc: focusData.total > 0 ? '当前正确率 ' + focusData.accuracy + '%，优先安排专项练习' : '暂无记录，先用短练习建立基础' },
+        { icon: '📅', name: '每周练习 ' + activeDays + ' 天', desc: '每次 ' + plan.weekly.minutesPerDay + ' 分钟，规律比突击更有效' },
+        { icon: '📝', name: '每日目标 ' + plan.weekly.questionsPerDay + ' 题', desc: '周目标约 ' + (activeDays * plan.weekly.questionsPerDay) + ' 题，完成可获每日目标 XP' },
+        { icon: '📈', name: '正确率目标 ' + plan.weekly.accuracy + '%', desc: '达到目标后再挑战更高难度或测试' }
+    ];
+    return `<div class="plan-editor-intro">
+            <h4>📋 我的学习计划</h4>
+            <p>先选参数，点「一键智能生成」会自动生成本周目标、每日安排、重点方向和贴士；生成后不会自动保存，请再点「保存计划」。</p>
+        </div>
         ${renderDailyGoalBlock()}
-
-        <div class="plan-header">
-            <h4>📋 个性化学习计划</h4>
-            <p>基于您的学习数据，AI为您制定以下学习计划</p>
+        <div class="plan-editor-bar">
+            <label>每周练习
+                <select id="plan-days">${[3, 4, 5, 6, 7].map(n => '<option value="' + n + '"' + option(n, plan.weekly.daysPerWeek) + '>' + n + ' 天</option>').join('')}</select>
+            </label>
+            <label>每次时长
+                <select id="plan-minutes">${[15, 20, 30, 45, 60].map(n => '<option value="' + n + '"' + option(n, plan.weekly.minutesPerDay) + '>' + n + ' 分钟</option>').join('')}</select>
+            </label>
+            <label>每日题数
+                <select id="plan-questions">${[10, 15, 20, 30, 50].map(n => '<option value="' + n + '"' + option(n, plan.weekly.questionsPerDay) + '>' + n + ' 题</option>').join('')}</select>
+            </label>
+            <label>重点模块
+                <select id="plan-focus">
+                    <option value="auto"${option('auto', plan.weekly.focus)}>智能选择</option>
+                    ${Object.entries(STUDY_PLAN_TYPE_NAMES).map(([key, name]) => '<option value="' + key + '"' + option(key, plan.weekly.focus) + '>' + name + '</option>').join('')}
+                </select>
+            </label>
+            <button type="button" class="plan-smart-btn" onclick="applySmartStudyPlan()">⚡ 一键智能生成</button>
         </div>
-
+        <div class="plan-week-summary">
+            <span>本周 <b>${activeDays}</b> 天</span>
+            <span>每次 <b>${plan.weekly.minutesPerDay}</b> 分钟</span>
+            <span>每日 <b>${plan.weekly.questionsPerDay}</b> 题</span>
+            <span>正确率 <b>${plan.weekly.accuracy}%</b></span>
+        </div>
         <div class="plan-section">
-            <div class="plan-section-title">🎯 本周学习目标</div>
-            <div class="plan-goals">
-                ${plan.weeklyGoals.map(goal => `
-                    <div class="plan-goal-item">
-                        <div class="plan-goal-icon">${goal.icon}</div>
-                        <div class="plan-goal-info">
-                            <div class="plan-goal-name">${goal.name}</div>
-                            <div class="plan-goal-desc">${goal.desc}</div>
-                        </div>
-                    </div>
-                `).join('')}
-            </div>
+            <div class="plan-section-title">🎯 本周学习计划</div>
+            <div class="plan-goals">${goals.map(g => '<div class="plan-goal-item"><div class="plan-goal-icon">' + g.icon + '</div><div class="plan-goal-info"><div class="plan-goal-name">' + g.name + '</div><div class="plan-goal-desc">' + g.desc + '</div></div></div>').join('')}</div>
         </div>
-
         <div class="plan-section">
-            <div class="plan-section-title">📅 每日练习安排</div>
-            <div class="plan-schedule">
-                ${plan.dailySchedule.map(item => `
-                    <div class="plan-schedule-item">
-                        <span class="schedule-time">${item.time}</span>
-                        <span class="schedule-content">${item.content}</span>
-                    </div>
-                `).join('')}
-            </div>
+            <div class="plan-section-title">📅 每日练习安排 <span class="plan-section-hint">勾选练习日，可改模块/分钟</span></div>
+            <div class="plan-day-list">${dayRows}</div>
         </div>
-
         <div class="plan-section">
-            <div class="plan-section-title">📈 重点提升方向</div>
-            <div class="plan-focus">
-                ${plan.focusAreas.map(area => `
-                    <div class="plan-focus-item">
-                        <div class="focus-type">${area.type}</div>
-                        <div class="focus-content">${area.content}</div>
-                        <div class="focus-priority" style="background: ${area.priorityColor};">${area.priority}</div>
-                    </div>
-                `).join('')}
-            </div>
+            <div class="plan-section-title">📈 重点提升方向 <span class="plan-section-hint">点击设为计划重点</span></div>
+            <div class="plan-focus">${focusRows}</div>
         </div>
-
         <div class="plan-section">
             <div class="plan-section-title">💡 学习小贴士</div>
-            <div class="plan-tips">
-                ${plan.tips.map(tip => `<p>${tip}</p>`).join('')}
-            </div>
+            <div class="plan-tips">${plan.tips.map(tip => '<p>' + tip + '</p>').join('')}</div>
         </div>
-    `;
-    setupGoalOptions();
+        <div id="plan-save-status" class="plan-save-status"></div>`;
 }
 
-// 生成学习计划
-function generateStudyPlan(data) {
-    const typeNames = { single: '单音', interval: '音程', chord: '和弦', rhythm: '节奏', melody: '旋律' };
 
-    // 分析学习数据
-    const stats = {};
-    for (const type of ['single', 'interval', 'chord', 'rhythm', 'melody']) {
-        const records = data.learningRecords[type] || [];
-        const correct = records.filter(r => r.correct).length;
-        stats[type] = {
-            total: records.length,
-            accuracy: records.length > 0 ? Math.round((correct / records.length) * 100) : 0
+function setupStudyPlanEditorEvents() {
+    const rerender = () => applySmartStudyPlan();
+    ['plan-days', 'plan-minutes', 'plan-questions', 'plan-focus'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', rerender);
+    });
+    document.querySelectorAll('[data-plan-day]').forEach(checkbox => {
+        checkbox.addEventListener('change', function () {
+            const day = this.getAttribute('data-plan-day');
+            const type = document.querySelector('[data-plan-day-type="' + day + '"]');
+            const minutes = document.querySelector('[data-plan-day-minutes="' + day + '"]');
+            if (type) type.disabled = !this.checked;
+            if (minutes) minutes.disabled = !this.checked;
+            const row = this.closest('.plan-day-row');
+            if (row) row.classList.toggle('rest', !this.checked);
+        });
+    });
+    document.querySelectorAll('[data-plan-focus]').forEach(btn => {
+        btn.addEventListener('click', function () {
+            setStudyPlanFocus(this.getAttribute('data-plan-focus'));
+        });
+    });
+}
+
+function applySmartStudyPlan() {
+    const data = learningManager.init();
+    const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+    const plan = buildSmartStudyPlan(data, {
+        days: val('plan-days') || 5,
+        minutes: val('plan-minutes') || 30,
+        questions: val('plan-questions') || 20,
+        focus: val('plan-focus') || 'auto'
+    });
+    const container = document.getElementById('plan-content');
+    if (!container) return;
+    container.innerHTML = renderStudyPlanEditor(plan, data);
+    setupGoalOptions();
+    setupStudyPlanEditorEvents();
+    showPlanNotice('⚡ 已生成计划：' + studyPlanSummaryText(plan) + '。每日安排、重点方向和贴士已同步更新；点击「保存计划」后才会写入。', 'info', 7000);
+}
+
+function resetStudyPlanToSmart() {
+    const data = learningManager.init();
+    const plan = buildSmartStudyPlan(data);
+    const container = document.getElementById('plan-content');
+    if (!container) return;
+    container.innerHTML = renderStudyPlanEditor(plan, data);
+    setupGoalOptions();
+    setupStudyPlanEditorEvents();
+    showPlanNotice('✨ 已恢复智能推荐，点击「保存计划」后生效。', 'info', 5000);
+}
+
+function setStudyPlanFocus(type) {
+    if (!type || !STUDY_PLAN_TYPE_NAMES[type]) return;
+    const select = document.getElementById('plan-focus');
+    if (select) select.value = type;
+    applySmartStudyPlan();
+}
+
+function generateNewPlan() {
+    resetStudyPlanToSmart();
+}
+
+
+
+function saveStudyPlan() {
+    const container = document.getElementById('plan-content');
+    if (!container) return;
+    const data = learningManager.init();
+    const stats = studyPlanStats(data);
+    const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+    const weeklyFocus = val('plan-focus') || 'auto';
+    const focusType = weeklyFocus === 'auto' ? studyPlanPickFocus(stats, 'auto') : weeklyFocus;
+    const weekly = {
+        daysPerWeek: Number(val('plan-days')) || 5,
+        minutesPerDay: Number(val('plan-minutes')) || 30,
+        questionsPerDay: Number(val('plan-questions')) || 20,
+        accuracy: 80,
+        focus: weeklyFocus,
+        focusType
+    };
+    const days = {};
+    let activeCount = 0;
+    STUDY_PLAN_DAY_ORDER.forEach(day => {
+        const checkbox = document.querySelector('[data-plan-day="' + day + '"]');
+        const typeEl = document.querySelector('[data-plan-day-type="' + day + '"]');
+        const minutesEl = document.querySelector('[data-plan-day-minutes="' + day + '"]');
+        const enabled = !!(checkbox && checkbox.checked);
+        if (enabled) activeCount++;
+        const type = enabled && typeEl && typeEl.value !== 'rest' ? typeEl.value : 'rest';
+        days[day] = {
+            enabled,
+            type,
+            minutes: enabled ? Math.max(5, Math.min(120, Number(minutesEl && minutesEl.value) || weekly.minutesPerDay)) : 0,
+            task: enabled ? (type === 'rest' ? '回顾与休息' : (type === secondaryPlanType(stats, focusType) ? '巩固 ' : '重点练 ') + (STUDY_PLAN_TYPE_NAMES[type] || type)) : '休息与复盘'
+        };
+    });
+    if (!activeCount) {
+        showPlanNotice('请至少勾选一天练习，再保存学习计划。', 'error', 4000);
+        return;
+    }
+    weekly.daysPerWeek = activeCount;
+    const plan = {
+        version: 1,
+        weekStart: studyPlanWeekStartKey(),
+        updatedAt: Date.now(),
+        weekly,
+        days,
+        focusAreas: studyPlanFocusAreas(stats, focusType),
+        tips: []
+    };
+    plan.tips = studyPlanTips(plan, stats);
+    data.studyPlan = plan;
+
+    // 计划与今日目标联动：今天若是练习日，自动写入今日目标。
+    const todayKey = new Date().toDateString();
+    const todayDay = days[new Date().getDay()];
+    data.dailyGoals = data.dailyGoals || {};
+    if (todayDay && todayDay.enabled) {
+        const goalTypes = todayDay.type && todayDay.type !== 'rest' ? [todayDay.type] : [focusType];
+        data.dailyGoals[todayKey] = {
+            questions: weekly.questionsPerDay,
+            accuracy: weekly.accuracy,
+            types: goalTypes,
+            createdAt: Date.now(),
+            planLinked: true
         };
     }
-
-    // 找出最薄弱的类型
-    const weakestType = Object.entries(stats).reduce((a, b) => {
-        if (b[1].total === 0) return a;
-        if (a[1].total === 0) return b;
-        return a[1].accuracy < b[1].accuracy ? a : b;
-    })[0];
-
-    // 生成周目标
-    const weeklyGoals = [
-        { icon: '📝', name: '每日练习', desc: '每天完成30分钟听音练习' },
-        { icon: '🎯', name: '错题复习', desc: '每周复习所有错题至少2次' },
-        { icon: '⬆️', name: '难度提升', desc: '正确率达到85%时挑战更高难度' }
-    ];
-
-    if (stats[weakestType].total > 0 && stats[weakestType].accuracy < 80) {
-        weeklyGoals.push({
-            icon: '🔥',
-            name: `重点加强${typeNames[weakestType]}`,
-            desc: `${typeNames[weakestType]}正确率${stats[weakestType].accuracy}%，需重点提升`
-        });
+    learningManager.saveData(data);
+    if (typeof honorManager !== 'undefined' && honorManager.profile) honorManager.render();
+    showStudyPlan();
+    const status = document.getElementById('plan-save-status');
+    if (status) {
+        status.textContent = '✅ 计划已保存，今日目标与荣誉卡第二条建议已同步';
+        status.style.display = 'block';
     }
-
-    // 每日练习安排
-    const dailySchedule = [
-        { time: '10分钟', content: '热身练习 - 听音程（纯五度、八度）' },
-        { time: '15分钟', content: `${typeNames[weakestType]}专项练习` },
-        { time: '10分钟', content: '复习错题本中的错误题目' },
-        { time: '5分钟', content: '总结今日学习收获' }
-    ];
-
-    // 重点提升方向
-    const focusAreas = [];
-    for (const type of ['single', 'interval', 'chord', 'rhythm', 'melody']) {
-        if (stats[type].total > 0) {
-            const level = stats[type].accuracy >= 85 ? '已掌握' :
-                stats[type].accuracy >= 60 ? '需加强' : '重点提升';
-            const color = stats[type].accuracy >= 85 ? '#4db6ac' :
-                stats[type].accuracy >= 60 ? '#ffb347' : '#e74c3c';
-            focusAreas.push({
-                type: typeNames[type],
-                content: `正确率${stats[type].accuracy}%，${level}`,
-                priority: level,
-                priorityColor: color
-            });
-        }
-    }
-
-    if (focusAreas.length === 0) {
-        focusAreas.push({
-            type: '全部类型',
-            content: '开始学习后将生成个性化分析',
-            priority: '待统计',
-            priorityColor: '#888'
-        });
-    }
-
-    // 学习小贴士
-    const tips = [
-        '🎵 最佳学习时段：上午10-11点，下午3-4点',
-        '💪 每次学习不超过45分钟，避免听觉疲劳',
-        '📝 听辨前先在心中默唱标准音高，建立音准参考',
-        '🎹 练习后用钢琴验证答案，强化听觉记忆'
-    ];
-
-    return { weeklyGoals, dailySchedule, focusAreas, tips };
+    showPlanNotice('✅ 已保存学习计划：' + studyPlanSummaryText(plan) + '。今日目标已同步，荣誉卡第二条建议已更新。', 'success', 8000);
 }
 
-// 生成新计划（重新生成随机建议）
-function generateNewPlan() {
-    showStudyPlan();
+function secondaryPlanType(stats, focusType) {
+    const rows = Object.keys(stats)
+        .filter(type => type !== focusType)
+        .sort((a, b) => (stats[b].total - stats[a].total) || (stats[a].accuracy - stats[b].accuracy));
+    return rows[0] || (focusType === 'single' ? 'interval' : 'single');
+}
+
+function getTodayStudyPlanStatus() {
+    const data = learningManager.init();
+    const plan = data.studyPlan;
+    if (!plan || plan.version !== 1 || plan.weekStart !== studyPlanWeekStartKey()) return null;
+    const day = plan.days && plan.days[new Date().getDay()];
+    if (!day || !day.enabled) return null;
+    const target = Math.max(1, Number(plan.weekly && plan.weekly.questionsPerDay) || 20);
+    const todayRecords = Object.values(data.learningRecords || {}).flat().filter(r => {
+        return r && r.timestamp && new Date(r.timestamp).toDateString() === new Date().toDateString();
+    });
+    const progress = todayRecords.length;
+    const correct = todayRecords.filter(r => r.correct).length;
+    const accuracy = progress ? Math.round((correct / progress) * 100) : 0;
+    const accuracyTarget = Number(plan.weekly && plan.weekly.accuracy) || 80;
+    return {
+        plan,
+        day,
+        typeName: STUDY_PLAN_TYPE_NAMES[day.type] || '综合',
+        target,
+        progress,
+        accuracy,
+        accuracyTarget,
+        achieved: progress >= target && accuracy >= accuracyTarget
+    };
+}
+
+function getStudyPlanHonorSuggestion() {
+    const status = getTodayStudyPlanStatus();
+    if (!status) return null;
+    if (status.achieved) {
+        return {
+            action: 'plan',
+            title: '今日计划已完成',
+            text: `已完成 ${status.progress}/${status.target} 题 · 可打开计划复盘`,
+            xp: 0
+        };
+    }
+    return {
+        action: 'plan',
+        title: `完成今日计划：${status.typeName} ${status.target} 题`,
+        text: `今日已练 ${status.progress}/${status.target} 题 · 完成后可获 +20 XP`,
+        xp: 20
+    };
 }
 
 // ==================== 综合考试模块 ====================
-
 // --- 配置常量 ---
 // 7 种考试题型元数据
 const EXAM_QUESTION_TYPES = [
@@ -15600,7 +17027,8 @@ function getSavedUserInfo() {
 // 是否任课教师：专业班级填「任课教师」
 function isTeacherUser() {
     const ui = getSavedUserInfo() || (typeof melodyAppState !== 'undefined' ? melodyAppState.userInfo : null) || {};
-    if (ui.majorClass === '任课教师') return true;
+    if (ui.role === 'teacher' || ui.majorClass === '任课教师') return true;
+    if (ui.role === 'student') return false;
     try { return localStorage.getItem(TEACHER_MODE_KEY) === '1'; } catch (e) { return false; }
 }
 

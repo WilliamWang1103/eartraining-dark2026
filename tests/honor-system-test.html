@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>honor-system-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="honor-card"></div>
+    <div id="honor-title"></div>
+    <div id="honor-owner"></div>
+    <div id="honor-level-badge"></div>
+    <div id="honor-level-text"></div>
+    <div id="honor-xp-text"></div>
+    <div id="honor-xp-fill"></div>
+    <div id="honor-next-text"></div>
+    <div id="honor-suggestions"></div>
+
+    <script>
+        window.isTeacherUser = function () { return false; };
+        window.getSavedUserInfo = function () {
+            return { school: '测试学校', majorClass: '2026级音乐学3班', name: '测试学生', saved: true };
+        };
+    </script>
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            try {
+                learningManager.clearAllData();
+                const data = learningManager.init();
+                data.xp = 0;
+                learningManager.saveData(data);
+                honorManager.profile = honorManager.defaultProfile();
+                honorManager.render();
+                ok(honorManager.levelInfo().name === '闻乐', '0 XP 为闻乐');
+                ok(honorManager.suggestions().length === 2, '生成两条升级建议');
+                ok(honorManager.suggestions()[0].title.indexOf('答对 25 题') >= 0, '距 50 XP 时建议答对 25 题');
+                ok(document.getElementById('honor-title').textContent.indexOf('闻乐') >= 0, '荣誉卡显示当前称号');
+                ok(honorManager.generatedAvatarSvg(honorManager.profile.avatar).indexOf('data:image/svg') === 0, '生成系统卡通形象');
+
+                learningManager.recordResult('single', { question: 'C4', correct: true, learningMode: 'practice' });
+                ok(learningManager.init().xp === 2, '练习模式答对 +2 XP');
+                data.xp = 0;
+                learningManager.saveData(data);
+                honorManager.render();
+
+                data.xp = 40;
+                learningManager.saveData(data);
+                honorManager.render();
+                ok(getLevelInfo(40).currentXp === 40 && getLevelInfo(40).nextLevelXp === 50, '等级边界 XP 计算正确');
+                ok(document.getElementById('honor-xp-text').textContent.indexOf('累计 40 XP') >= 0, '荣誉卡显示累计 XP 而不是只看本级');
+                ok(honorManager.suggestions()[1].text.indexOf('+10') >= 0, '差 10 XP 时优先测试奖励');
+
+                data.xp = 3200;
+                learningManager.saveData(data);
+                ok(honorManager.levelInfo().nextName === null, '3200 XP 满级');
+                ok(honorManager.suggestions()[0].title.indexOf('满级') >= 0, '满级不显示虚假升级建议');
+
+                // 用户切换：荣誉形象按用户隔离，切回旧用户恢复旧形象
+                const userA = { school: '测试学校', majorClass: '2026级音乐学3班', name: '同学甲', teacher: '王老师', role: 'student', saved: true };
+                const userB = { school: '测试学校', majorClass: '2026级音乐学2班', name: '同学乙', teacher: '王老师', role: 'student', saved: true };
+                localStorage.removeItem('teacherModeEnabled');
+                localStorage.setItem('userInfo', JSON.stringify(userA));
+                honorManager._profileKey = honorManager.profileKey();
+                honorManager.profile = honorManager.defaultProfile();
+                honorManager.profile.avatar.hair = 'long';
+                honorManager.saveProfile();
+                const keyA = honorManager.profileKey();
+                localStorage.setItem('userInfo', JSON.stringify(userB));
+                const keyB = honorManager.profileKey();
+                ok(keyA !== keyB, '不同用户使用不同荣誉形象配置');
+                ok(honorManager.loadProfile().avatar.hair === 'short', '新用户默认形象不会继承上一位用户');
+                localStorage.setItem('userInfo', JSON.stringify(userA));
+                ok(honorManager.loadProfile().avatar.hair === 'long', '切回旧用户恢复已保存形象');
+
+                // 只差一个字的姓名也必须产生不同档案，并在荣誉卡上显示出来
+                localStorage.setItem('userInfo', JSON.stringify({ ...userA, name: '测试用户' }));
+                const nameKeyLong = honorManager.profileKey();
+                localStorage.setItem('userInfo', JSON.stringify({ ...userA, name: '测试' }));
+                const nameKeyShort = honorManager.profileKey();
+                ok(nameKeyLong !== nameKeyShort, '用户名只差一个字也使用不同荣誉档案');
+                honorManager.onUserChanged();
+                honorManager.render();
+                ok(document.getElementById('honor-owner').textContent.indexOf('测试') >= 0, '荣誉卡显示当前用户名');
+
+                // XP / 学习数据同样按姓名精确隔离
+                Object.keys(localStorage).forEach(key => {
+                    if (key.indexOf('earTraining_learningData') === 0) localStorage.removeItem(key);
+                });
+                localStorage.setItem('userInfo', JSON.stringify({ ...userA, name: '测试用户' }));
+                learningManager.clearAllData();
+                const nameXpData = learningManager.init();
+                nameXpData.xp = 40;
+                learningManager.saveData(nameXpData);
+                localStorage.setItem('userInfo', JSON.stringify({ ...userA, name: '测试' }));
+                ok(learningManager.init().xp === 0, '相似姓名不继承另一位用户的 XP');
+                localStorage.setItem('userInfo', JSON.stringify({ ...userA, name: '测试用户' }));
+                ok(learningManager.init().xp === 40, '切回原姓名恢复原用户 XP');
+
+                // 任课教师：直接展示最高荣誉满级
+                localStorage.setItem('userInfo', JSON.stringify({ school: '测试学校', majorClass: '任课教师', name: '李老师', teacher: '李老师', role: 'teacher', saved: true }));
+                localStorage.setItem('teacherModeEnabled', '1');
+                ok(honorManager.levelInfo().level === 8 && honorManager.levelInfo().name === '大司乐', '任课教师自动显示满级最高荣誉');
+                ok(honorManager.suggestions()[0].action === 'report', '任课教师显示教学管理建议');
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail === 0 ? 'PASS ' : 'FAIL ') + pass + '/' + (pass + fail));
+            document.getElementById('out').textContent = lines.join('\n');
+        })();
+    </script>
+</body>
+
+</html>

@@ -389,6 +389,34 @@ body {
     box-shadow: 0 8px 20px rgba(230, 126, 34, 0.4);
 }
 
+.user-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.user-actions .btn {
+    flex: 1;
+    width: auto;
+    margin-top: 0;
+    padding: 11px 10px;
+}
+
+.btn.switch-user {
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(230, 240, 245, 0.82);
+    border: 1px solid rgba(128, 203, 196, 0.35);
+}
+
+.btn.switch-user:hover {
+    background: rgba(128, 203, 196, 0.16);
+    color: #e0f2f1;
+}
+
+select.form-input {
+    appearance: auto;
+}
+
 .exercise-page {
     background: transparent;
     border-radius: 0;
@@ -3222,6 +3250,519 @@ body {
     box-shadow: 0 4px 20px rgba(77, 182, 172, 0.1);
 }
 
+/* ==================== 荣誉系统 ==================== */
+.honor-card {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 16px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, rgba(26, 58, 78, 0.95), rgba(14, 32, 48, 0.95));
+    border: 1px solid rgba(128, 203, 196, 0.32);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+    overflow: hidden;
+}
+
+.honor-card.honor-teacher {
+    border-color: rgba(255, 217, 102, 0.58);
+    background: linear-gradient(135deg, rgba(65, 52, 24, 0.96), rgba(18, 34, 46, 0.96));
+}
+
+.honor-card::before {
+    content: '';
+    position: absolute;
+    width: 220px;
+    height: 220px;
+    right: -80px;
+    top: -110px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 217, 102, 0.13), transparent 65%);
+    pointer-events: none;
+}
+
+.honor-avatar-shell {
+    position: relative;
+    flex: 0 0 auto;
+    width: 82px;
+    height: 82px;
+    border-radius: 50%;
+    padding: 3px;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.honor-avatar-img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+    display: block;
+    background: #102433;
+}
+
+.honor-level-badge {
+    position: absolute;
+    left: 50%;
+    bottom: -6px;
+    transform: translateX(-50%);
+    min-width: 42px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #1b3d4c;
+    color: #ffd966;
+    border: 1px solid rgba(255, 217, 102, 0.5);
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.honor-frame-lv1 .honor-avatar-shell { box-shadow: 0 0 0 2px rgba(128, 203, 196, 0.45); }
+.honor-frame-lv2 .honor-avatar-shell { box-shadow: 0 0 0 3px #4dd0e1, 0 0 14px rgba(77, 208, 225, 0.35); }
+.honor-frame-lv3 .honor-avatar-shell { box-shadow: 0 0 0 3px #42a5f5, 0 0 16px rgba(66, 165, 245, 0.4); }
+.honor-frame-lv4 .honor-avatar-shell { box-shadow: 0 0 0 3px #cfd8dc, 0 0 18px rgba(207, 216, 220, 0.42); }
+.honor-frame-lv5 .honor-avatar-shell { box-shadow: 0 0 0 3px #ffd966, 0 0 20px rgba(255, 217, 102, 0.48); }
+.honor-frame-lv6 .honor-avatar-shell { box-shadow: 0 0 0 3px #ffb347, 0 0 24px rgba(255, 179, 71, 0.55); }
+.honor-frame-lv7 .honor-avatar-shell { box-shadow: 0 0 0 4px #e1b12c, 0 0 28px rgba(225, 177, 44, 0.65); }
+.honor-frame-lv8 .honor-avatar-shell {
+    box-shadow: 0 0 0 4px #ffd966, 0 0 18px #ffb347, 0 0 34px rgba(255, 217, 102, 0.8);
+    animation: honorHaloPulse 2.8s ease-in-out infinite;
+}
+
+@keyframes honorHaloPulse {
+    0%, 100% { filter: brightness(1); }
+    50% { filter: brightness(1.18); }
+}
+
+.honor-main {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.honor-owner {
+    margin-bottom: 3px;
+    color: #e0f2f1;
+    font-size: 0.78rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.honor-title-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.honor-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #ffd966;
+}
+
+.honor-level-text {
+    font-size: 0.72rem;
+    color: rgba(128, 203, 196, 0.8);
+    white-space: nowrap;
+}
+
+.honor-xp-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.honor-xp-bar {
+    flex: 1;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+}
+
+.honor-xp-fill {
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #4db6ac, #ffd966);
+    transition: width 0.4s ease;
+}
+
+.honor-xp-text {
+    flex: 0 0 auto;
+    color: rgba(220, 235, 240, 0.75);
+    font-size: 0.68rem;
+    white-space: nowrap;
+}
+
+.honor-next-text {
+    margin-top: 5px;
+    color: rgba(200, 220, 230, 0.58);
+    font-size: 0.7rem;
+}
+
+.honor-edit-btn {
+    flex: 0 0 auto;
+    padding: 7px 11px;
+    border-radius: 9px;
+    border: 1px solid rgba(128, 203, 196, 0.38);
+    background: rgba(77, 182, 172, 0.12);
+    color: #80cbc4;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+
+.honor-edit-btn:hover {
+    background: rgba(77, 182, 172, 0.25);
+}
+
+.honor-suggestions {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 2px;
+}
+
+.honor-suggestion {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px 9px;
+    border-radius: 10px;
+    border: 1px solid rgba(128, 203, 196, 0.18);
+    background: rgba(255, 255, 255, 0.045);
+    color: #e0f2f1;
+    text-align: left;
+    cursor: pointer;
+}
+
+.honor-suggestion:hover {
+    background: rgba(77, 182, 172, 0.16);
+    border-color: rgba(128, 203, 196, 0.4);
+}
+
+.honor-suggestion-index {
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: rgba(255, 217, 102, 0.16);
+    color: #ffd966;
+    font-size: 0.68rem;
+    font-weight: 700;
+}
+
+.honor-suggestion-copy {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.honor-suggestion-copy strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.honor-suggestion-copy em {
+    color: rgba(200, 220, 230, 0.58);
+    font-style: normal;
+    font-size: 0.68rem;
+}
+
+.honor-suggestion-arrow {
+    margin-left: auto;
+    color: rgba(128, 203, 196, 0.7);
+    font-size: 1.1rem;
+}
+
+/* 荣誉形象编辑 */
+.honor-avatar-modal {
+    max-width: 520px;
+}
+
+.honor-avatar-editor-preview {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 14px;
+}
+
+.honor-avatar-editor-preview img {
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid rgba(255, 217, 102, 0.55);
+    background: #102433;
+}
+
+.honor-avatar-upload-status {
+    min-height: 18px;
+    margin-top: 5px;
+    color: #ffb347;
+    font-size: 0.72rem;
+    text-align: center;
+}
+
+.honor-avatar-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+}
+
+.honor-avatar-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: rgba(220, 235, 240, 0.68);
+    font-size: 0.72rem;
+}
+
+.honor-avatar-controls select,
+.honor-avatar-controls input[type="color"] {
+    min-height: 32px;
+    border-radius: 7px;
+    border: 1px solid rgba(128, 203, 196, 0.25);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e0f2f1;
+    padding: 3px 6px;
+}
+
+.honor-avatar-controls input[type="color"] {
+    padding: 2px;
+    cursor: pointer;
+}
+
+.honor-avatar-upload-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed rgba(128, 203, 196, 0.2);
+}
+
+.honor-avatar-upload-row .btn {
+    padding: 7px 11px;
+    font-size: 0.76rem;
+}
+
+.honor-avatar-upload-hint,
+.honor-avatar-level-hint {
+    color: rgba(200, 220, 230, 0.52);
+    font-size: 0.68rem;
+    line-height: 1.5;
+}
+
+.honor-avatar-level-hint {
+    margin: 10px 0 0;
+    color: rgba(255, 183, 77, 0.7);
+}
+
+/* 欢迎回来 */
+.honor-welcome-modal {
+    max-width: 500px;
+}
+
+.honor-welcome-top {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    margin-bottom: 14px;
+}
+
+.honor-welcome-avatar {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid rgba(255, 217, 102, 0.6);
+    background: #102433;
+}
+
+.honor-welcome-title {
+    color: #fff;
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.honor-welcome-level {
+    margin-top: 4px;
+    color: #ffd966;
+    font-size: 0.78rem;
+}
+
+.honor-welcome-next {
+    margin-top: 3px;
+    color: rgba(200, 220, 230, 0.58);
+    font-size: 0.72rem;
+}
+
+.honor-welcome-tip {
+    margin-bottom: 8px;
+    color: #80cbc4;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.honor-welcome-suggestions {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.honor-welcome-suggestion {
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(230, 240, 245, 0.86);
+    font-size: 0.78rem;
+    line-height: 1.5;
+}
+
+.honor-welcome-suggestion b {
+    color: #ffd966;
+}
+
+.honor-welcome-suggestion span {
+    color: rgba(255, 183, 77, 0.72);
+}
+
+.levelup-avatar {
+    width: 76px;
+    height: 76px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid rgba(255, 217, 102, 0.65);
+    margin-bottom: 8px;
+    background: #102433;
+}
+
+.levelup-unlock {
+    margin-top: 9px;
+    color: rgba(200, 220, 230, 0.65);
+    font-size: 0.78rem;
+    line-height: 1.5;
+}
+
+@media (max-width: 768px) {
+    .honor-card {
+        padding: 12px;
+        gap: 9px;
+    }
+
+    .honor-avatar-shell {
+        width: 70px;
+        height: 70px;
+    }
+
+    .honor-edit-btn {
+        margin-left: auto;
+    }
+
+    .honor-suggestions {
+        grid-template-columns: 1fr;
+    }
+
+    .honor-suggestion-copy strong {
+        white-space: normal;
+    }
+}
+
+@media (max-width: 480px) {
+    .honor-avatar-controls {
+        grid-template-columns: 1fr;
+    }
+
+    .honor-welcome-top {
+        align-items: flex-start;
+    }
+}
+
+/* 首页版权与学校标识 */
+.app-copyright-footer {
+    margin: 18px 0 4px;
+    padding: 12px 10px 4px;
+    border-top: 1px solid rgba(128, 203, 196, 0.16);
+    text-align: center;
+    color: rgba(200, 220, 230, 0.48);
+    font-size: 0.68rem;
+    line-height: 1.7;
+}
+
+.app-copyright-main {
+    color: rgba(200, 220, 230, 0.66);
+    font-weight: 500;
+}
+
+.app-copyright-sub {
+    color: rgba(255, 183, 77, 0.7);
+}
+
+.app-copyright-links {
+    margin-top: 3px;
+}
+
+.app-copyright-links a {
+    color: #80cbc4;
+    text-decoration: none;
+}
+
+.app-copyright-links a:hover {
+    text-decoration: underline;
+}
+
+.app-copyright-links span {
+    margin: 0 4px;
+}
+
+/* 成绩截图/报告导出的版权标识 */
+.export-copyright-watermark,
+.hw-copyright-footer {
+    margin-top: 16px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(128, 203, 196, 0.22);
+    text-align: center;
+    color: rgba(220, 235, 240, 0.6);
+    font-size: 11px;
+    line-height: 1.7;
+    font-family: inherit;
+}
+
+.export-copyright-main {
+    color: rgba(255, 217, 102, 0.78);
+    font-weight: 600;
+}
+
+.export-copyright-sub {
+    color: rgba(200, 220, 230, 0.52);
+}
+
+.hw-copyright-footer {
+    margin-top: 18px;
+}
+
+.hw-copyright-footer div:first-child {
+    color: rgba(255, 217, 102, 0.78);
+    font-weight: 600;
+}
+
 .learning-features-title {
     font-size: 1.2rem;
     color: #80cbc4;
@@ -3278,68 +3819,6 @@ body {
     color: rgba(200, 220, 230, 0.7);
     text-align: center;
     margin-top: 3px;
-}
-
-/* 学习状态条 */
-.learning-status {
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid rgba(77, 182, 172, 0.2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    font-size: 0.85rem;
-    flex-wrap: wrap;
-}
-
-.status-label {
-    color: rgba(200, 220, 230, 0.7);
-}
-
-.status-level {
-    color: #ffd966;
-    font-weight: 600;
-}
-
-.status-accuracy {
-    color: #80cbc4;
-    font-weight: 600;
-}
-
-.status-divider {
-    color: rgba(200, 220, 230, 0.3);
-    margin: 0 4px;
-}
-
-/* 经验值进度条（学习等级） */
-.xp-progress-container {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 10px;
-}
-
-.xp-progress-bar {
-    flex: 1;
-    height: 8px;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
-    overflow: hidden;
-}
-
-.xp-progress-fill {
-    height: 100%;
-    width: 0;
-    background: linear-gradient(90deg, #ffd966, #ffb347);
-    border-radius: 4px;
-    transition: width 0.5s ease;
-}
-
-.xp-progress-text {
-    font-size: 0.72rem;
-    color: rgba(200, 220, 230, 0.7);
-    white-space: nowrap;
 }
 
 /* 境界晋升提示 */
@@ -3475,6 +3954,146 @@ body {
 
 .modal-btn.secondary:hover {
     background: rgba(255, 255, 255, 0.15);
+}
+
+/* 添加到桌面引导 */
+.install-guide-entry {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 10px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(128, 203, 196, 0.45);
+    background: rgba(77, 182, 172, 0.12);
+    color: #80cbc4;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.install-guide-entry:hover {
+    background: rgba(77, 182, 172, 0.25);
+}
+
+.install-guide-modal {
+    max-width: 500px;
+}
+
+.install-guide-hero {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 14px;
+}
+
+.install-guide-icon {
+    flex: 0 0 auto;
+    width: 52px;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 16px;
+    background: rgba(255, 183, 77, 0.15);
+    font-size: 1.7rem;
+}
+
+.install-guide-title {
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.install-guide-desc {
+    margin: 4px 0 0;
+    color: rgba(220, 235, 240, 0.72);
+    font-size: 0.78rem;
+    line-height: 1.55;
+}
+
+.install-guide-device-label {
+    display: inline-block;
+    margin: 4px 0 10px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(128, 203, 196, 0.12);
+    color: #80cbc4;
+    font-size: 0.72rem;
+}
+
+.install-guide-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.install-guide-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 10px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(230, 240, 245, 0.86);
+    font-size: 0.8rem;
+    line-height: 1.55;
+}
+
+.install-guide-step strong {
+    color: #ffd966;
+}
+
+.install-guide-step-num {
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: rgba(77, 182, 172, 0.3);
+    color: #b2dfdb;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.install-guide-tip {
+    margin: 2px 0 0;
+    color: rgba(255, 183, 77, 0.82);
+    font-size: 0.74rem;
+    line-height: 1.5;
+}
+
+.install-guide-check {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 14px;
+    color: rgba(220, 235, 240, 0.72);
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+.install-guide-check input {
+    accent-color: #4db6ac;
+}
+
+@media (max-width: 480px) {
+    .install-guide-modal .modal-body {
+        padding: 16px;
+    }
+
+    .install-guide-hero {
+        align-items: flex-start;
+    }
+
+    .install-guide-icon {
+        width: 42px;
+        height: 42px;
+        font-size: 1.35rem;
+    }
 }
 
 /* 截屏/导出图片预览 */
@@ -4065,6 +4684,248 @@ body {
     text-align: center;
     color: rgba(255, 255, 255, 0.5);
     font-size: 0.8rem;
+}
+
+/* 教师密码验证 */
+.teacher-auth-modal {
+    max-width: 430px;
+}
+
+.teacher-auth-desc {
+    color: rgba(230, 240, 245, 0.84);
+    font-size: 0.86rem;
+    line-height: 1.6;
+    margin: 0 0 14px;
+}
+
+.teacher-auth-error {
+    min-height: 18px;
+    color: #ef9a9a;
+    font-size: 0.78rem;
+}
+
+.teacher-auth-hint {
+    color: rgba(200, 220, 230, 0.58);
+    font-size: 0.72rem;
+    line-height: 1.55;
+    margin: 8px 0 0;
+}
+
+/* 可编辑学习计划 */
+.plan-modal {
+    max-width: 700px;
+}
+
+.plan-notice {
+    display: none;
+    margin: 12px 18px 0;
+    padding: 9px 12px;
+    border-radius: 9px;
+    border: 1px solid rgba(77, 182, 172, 0.4);
+    background: rgba(46, 125, 50, 0.22);
+    color: #b9f6ca;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.plan-notice.error {
+    border-color: rgba(231, 76, 60, 0.45);
+    background: rgba(198, 40, 40, 0.22);
+    color: #ffcdd2;
+}
+
+.plan-notice.info {
+    border-color: rgba(255, 217, 102, 0.35);
+    background: rgba(255, 217, 102, 0.1);
+    color: #ffd966;
+}
+
+.plan-editor-intro {
+    text-align: center;
+    margin-bottom: 14px;
+}
+
+.plan-editor-intro h4 {
+    color: #4db6ac;
+    font-size: 1.15rem;
+    margin-bottom: 5px;
+}
+
+.plan-editor-intro p {
+    color: rgba(200, 220, 230, 0.64);
+    font-size: 0.8rem;
+    line-height: 1.55;
+}
+
+.plan-editor-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+    gap: 8px;
+    align-items: end;
+    padding: 12px;
+    margin-bottom: 12px;
+    border-radius: 12px;
+    background: rgba(77, 182, 172, 0.09);
+    border: 1px solid rgba(128, 203, 196, 0.22);
+}
+
+.plan-editor-bar label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: rgba(220, 235, 240, 0.7);
+    font-size: 0.7rem;
+}
+
+.plan-editor-bar select {
+    min-height: 34px;
+    border-radius: 8px;
+    border: 1px solid rgba(128, 203, 196, 0.25);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e0f2f1;
+    padding: 4px 6px;
+}
+
+.plan-smart-btn {
+    min-height: 34px;
+    padding: 6px 10px;
+    border: 1px solid rgba(255, 217, 102, 0.38);
+    border-radius: 8px;
+    background: rgba(255, 217, 102, 0.12);
+    color: #ffd966;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.plan-smart-btn:hover {
+    background: rgba(255, 217, 102, 0.22);
+}
+
+.plan-week-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+    color: rgba(220, 235, 240, 0.72);
+    font-size: 0.76rem;
+}
+
+.plan-week-summary span {
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.055);
+}
+
+.plan-week-summary b {
+    color: #ffd966;
+}
+
+.plan-section-hint {
+    margin-left: 6px;
+    color: rgba(200, 220, 230, 0.48);
+    font-size: 0.7rem;
+    font-weight: 400;
+}
+
+.plan-day-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.plan-day-row {
+    display: grid;
+    grid-template-columns: 72px minmax(90px, 1.2fr) 72px 34px minmax(80px, 1fr);
+    gap: 7px;
+    align-items: center;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(77, 182, 172, 0.1);
+    border-left: 3px solid #4db6ac;
+}
+
+.plan-day-row.rest {
+    opacity: 0.55;
+    border-left-color: rgba(200, 220, 230, 0.2);
+}
+
+.plan-day-toggle {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: #e0f2f1;
+    font-size: 0.76rem;
+    white-space: nowrap;
+}
+
+.plan-day-row select,
+.plan-day-row input[type="number"] {
+    min-height: 30px;
+    width: 100%;
+    border-radius: 7px;
+    border: 1px solid rgba(128, 203, 196, 0.22);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e0f2f1;
+    padding: 3px 5px;
+    font-size: 0.74rem;
+}
+
+.plan-day-unit {
+    color: rgba(200, 220, 230, 0.55);
+    font-size: 0.7rem;
+}
+
+.plan-day-task {
+    color: rgba(200, 220, 230, 0.62);
+    font-size: 0.72rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plan-focus-selectable {
+    width: 100%;
+    border: 1px solid transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.plan-focus-selectable.selected {
+    border-color: rgba(255, 217, 102, 0.55);
+    background: rgba(255, 217, 102, 0.1);
+}
+
+.plan-save-status {
+    display: none;
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(46, 125, 50, 0.22);
+    color: #a5d6a7;
+    font-size: 0.78rem;
+    text-align: center;
+}
+
+@media (max-width: 600px) {
+    .plan-editor-bar {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .plan-smart-btn {
+        grid-column: 1 / -1;
+    }
+
+    .plan-day-row {
+        grid-template-columns: 64px minmax(80px, 1fr) 64px 30px;
+    }
+
+    .plan-day-task {
+        grid-column: 2 / -1;
+    }
 }
 
 /* ==================== 学习计划样式 ==================== */

@@ -3208,6 +3208,13 @@
                 + '<button class="btn" onclick="HomeworkApp.backToList()">← 返回作业列表</button>'
                 + '</div>';
         }
+        const copyrightOwner = (typeof APP_COPYRIGHT_INFO !== 'undefined') ? APP_COPYRIGHT_INFO.owner : '音乐听觉智能训练系统';
+        const copyrightSchool = (typeof getCopyrightSchool === 'function') ? getCopyrightSchool() : '内蒙古民族大学音乐学院';
+        const copyrightNotice = (typeof APP_COPYRIGHT_INFO !== 'undefined') ? APP_COPYRIGHT_INFO.notice : '仅供个人学习与非营利教学使用，商业使用需书面授权';
+        html += '<div class="hw-copyright-footer">'
+            + '<div>© 2026 ' + esc(copyrightOwner) + ' · ' + esc(copyrightSchool) + '</div>'
+            + '<div>' + esc(copyrightNotice) + '</div>'
+            + '</div>';
         html += '</div>';
         return html;
     }
