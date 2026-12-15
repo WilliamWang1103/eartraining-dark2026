@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>rhythm-beaming-test</title>
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+    <div id="homework-app"></div>
+
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script src="../homework.js"></script>
+    <script>
+        (function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            let prevBank = null;
+            let prevClass = null;
+
+            function d(duration, beats, dots) {
+                return { duration: duration, beats: beats, dots: dots || 0, rest: false };
+            }
+            function r(duration, beats, dots) {
+                return { duration: duration, beats: beats, dots: dots || 0, rest: true };
+            }
+            function build(descs) {
+                return buildVexRhythmNotes(descs, 'b/4');
+            }
+            function groupSizes(descs) {
+                return (build(descs).beamGroups || []).map(function (g) { return g.length; });
+            }
+            function same(a, b) {
+                return JSON.stringify(a) === JSON.stringify(b);
+            }
+
+            try {
+                const T = window.HomeworkAppTest;
+                ok(!!window.Vex && !!T, 'VexFlow 与 HomeworkAppTest 已加载');
+
+                // ---------- 1. 无休止符：内置节奏型符杠保持原样 ----------
+                ok(same(groupSizes([d('8', 0.5), d('16', 0.25), d('16', 0.25)]), [3]), '后十六：3 个音相连');
+                ok(same(groupSizes([d('16', 0.25), d('16', 0.25), d('16', 0.25), d('16', 0.25)]), [4]), '4个十六分：4 个音相连');
+                ok(same(groupSizes([d('8', 0.75, 1), d('16', 0.25)]), [2]), '小附点：附点八分 + 十六分相连');
+                ok(same(groupSizes([d('16', 0.25), d('8', 0.5), d('16', 0.25)]), [3]), '小切分：3 个音相连');
+                ok(same(groupSizes([d('16', 0.25), d('16', 0.25), d('q', 1), d('16', 0.25), d('16', 0.25)]), [2, 2]),
+                    '十六分大切分：前后各两个十六分相连');
+                ok(same(groupSizes([d('8', 0.5), d('q', 1), d('8', 0.5)]), []), '八分大切分：四分音符隔开，八分各自单独符尾');
+                ok(same(groupSizes([d('triplet', 1 / 3), d('triplet', 1 / 3), d('triplet', 1 / 3)]), [3]), '三连音：3 个音相连并保持一组');
+
+                // ---------- 2. 休止符后的符杠 ----------
+                ok(same(groupSizes([r('8', 0.5), d('16', 0.25), d('16', 0.25)]), [2]),
+                    '八分休止 + 两个十六分：后两个十六分相连');
+                ok(same(groupSizes([r('8', 0.5), d('8', 0.5)]), []),
+                    '八分休止 + 八分：八分保持单独符尾，不与后续相连');
+                ok(same(groupSizes([r('16', 0.25), d('16', 0.25), d('16', 0.25), d('16', 0.25)]), [3]),
+                    '十六分休止 + 三个十六分：后三个十六分相连');
+                ok(same(groupSizes([r('16', 0.25), d('16', 0.25), d('8', 0.5)]), [2]),
+                    '十六分休止 + 十六分 + 八分：同拍内后两个音相连');
+                ok(same(groupSizes([r('8', 0.5), d('8', 0.5), d('8', 0.5)]), []),
+                    '休止半拍后跨拍的八分不错误跨拍相连');
+
+                // ---------- 3. 自由单音符按拍分组 ----------
+                ok(same(groupSizes([d('8', 0.5), d('8', 0.5)]), [2]), '同拍的两个单八分相连');
+                ok(same(groupSizes([d('16', 0.25), d('16', 0.25)]), [2]), '同拍的两个单十六分相连');
+                ok(same(groupSizes([d('8', 0.5), d('8', 0.5), d('8', 0.5)]), [2]),
+                    '连续三个单八分：同拍前两个相连，第三拍单独符尾');
+                ok(same(groupSizes([r('8', 0.5), d('triplet', 1 / 3), d('triplet', 1 / 3), d('triplet', 1 / 3)]), [3]),
+                    '休止后从后半拍起的三连音仍保持一组');
+
+                // ---------- 4. 作业节奏作答完整链路 ----------
+                const ctx = '测试学校|测试班';
+                const bank = { contexts: {} };
+                bank.contexts[ctx] = { questions: {}, updatedAt: 1 };
+                T.QUESTION_DEFS.forEach(function (def) {
+                    bank.contexts[ctx].questions['A1::' + def.key] = {
+                        xml: T.demoXml(0, def.key), fileName: 'demo.musicxml', updatedAt: 1
+                    };
+                });
+                prevBank = localStorage.getItem('listening_hw_bank_v1');
+                prevClass = localStorage.getItem('listening_hw_teacher_class_v1');
+                localStorage.setItem('listening_hw_bank_v1', JSON.stringify(bank));
+                localStorage.setItem('listening_hw_teacher_class_v1', '测试班');
+                window.isTeacherUser = function () { return true; };
+                window.getSavedUserInfo = function () {
+                    return { school: '测试学校', majorClass: '任课教师', name: '测试教师' };
+                };
+
+                window.HomeworkApp.open('A1');
+                window.HomeworkApp.selectQuestion(3); // rhythm24
+
+                function makeRhythm(patterns) {
+                    window.HomeworkApp.rhythmClear();
+                    window.HomeworkApp.setTimeSig('2/4');
+                    patterns.forEach(function (p) { window.HomeworkApp.rhythmInsert(p); });
+                    const bars = T.getRhythmState('A1', 'rhythm24').bars;
+                    const descs = T.studentRhythmDescriptors(bars[0], 2);
+                    return { descs: descs, built: build(descs) };
+                }
+
+                const caseRest8Sixteenths = makeRhythm(['休止半拍', '单十六分', '单十六分']);
+                ok(caseRest8Sixteenths.built.beamGroups.length === 1 && caseRest8Sixteenths.built.beamGroups[0].length === 2,
+                    '作业链路：休止半拍 + 单十六分 ×2 → 1 组符杠（2 个音） got ' + JSON.stringify(groupSizes(caseRest8Sixteenths.descs)));
+
+                const caseRest16Three = makeRhythm(['休止1/4拍', '单十六分', '单十六分', '单十六分']);
+                ok(caseRest16Three.built.beamGroups.length === 1 && caseRest16Three.built.beamGroups[0].length === 3,
+                    '作业链路：休止1/4拍 + 单十六分 ×3 → 1 组符杠（3 个音） got ' + JSON.stringify(groupSizes(caseRest16Three.descs)));
+
+                const caseRest8Eighth = makeRhythm(['休止半拍', '单八分']);
+                ok(caseRest8Eighth.built.beams.length === 0,
+                    '作业链路：休止半拍 + 单八分 → 无符杠（单独符尾）');
+
+                const caseFreeEighths = makeRhythm(['单八分', '单八分']);
+                ok(caseFreeEighths.built.beamGroups.length === 1 && caseFreeEighths.built.beamGroups[0].length === 2,
+                    '作业链路：两个单八分同拍相连');
+
+                const caseBuiltinAfter16 = makeRhythm(['后十六']);
+                ok(caseBuiltinAfter16.built.beamGroups.length === 1 && caseBuiltinAfter16.built.beamGroups[0].length === 3,
+                    '作业链路：内置后十六仍 3 个音相连');
+
+                const svg = document.querySelector('#hw-staff svg');
+                ok(!!svg, '作业答题五线谱已渲染 SVG');
+
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            } finally {
+                try {
+                    if (prevBank === null) localStorage.removeItem('listening_hw_bank_v1');
+                    else localStorage.setItem('listening_hw_bank_v1', prevBank);
+                    if (prevClass === null) localStorage.removeItem('listening_hw_teacher_class_v1');
+                    else localStorage.setItem('listening_hw_teacher_class_v1', prevClass);
+                } catch (e) { }
+            }
+
+            lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+            document.getElementById('out').textContent = lines.join('\n');
+            document.title = fail ? 'FAIL' : 'PASS';
+        })();
+    </script>
+</body>
+
+</html>
+

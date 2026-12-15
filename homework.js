@@ -1459,8 +1459,10 @@
                 });
                 entryBeats += ev.beats || 0;
             });
-            // 与节奏听辨模块一致：每个节奏型末尾断开符杠
-            if (out.length > descStart) out[out.length - 1].breakBeam = true;
+            // 多音符节奏型末尾断开符杠（保持内置节奏型的原有分组）；
+            // 自由单音符（单八分/单十六分等）不强制断开，交给 buildVexRhythmNotes 按拍位自动分组，
+            // 这样「八分休止 + 两个十六分」「十六分休止 + 三个十六分」中休止后的音符能正确相连。
+            if (map.length > 1 && out.length > descStart) out[out.length - 1].breakBeam = true;
             cursor = Math.max(cursor, entryBeat + entryBeats);
         });
         if (bpb && cursor < bpb - 0.01) out.push(...studentGhostDescriptors(bpb - cursor));
@@ -1786,7 +1788,7 @@
         const f = 440 * Math.pow(2, ((midi == null ? 60 : midi) - 69) / 12);
         const master = ctx.createGain();
         master.gain.value = Math.max(0.02, Math.min(0.9, gain));
-        master.connect(ctx.destination);
+        master.connect((typeof window !== 'undefined' && typeof window.getAppAudioOutput === 'function' && window.getAppAudioOutput(ctx)) || ctx.destination);
         const o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = f;
         const o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f * 2;
         const g2 = ctx.createGain(); g2.gain.value = 0.22;
@@ -1849,7 +1851,7 @@
                 src.buffer = buf;
                 g.gain.value = gain;
                 src.connect(g);
-                g.connect(ctx.destination);
+                g.connect((typeof window !== 'undefined' && typeof window.getAppAudioOutput === 'function' && window.getAppAudioOutput(ctx)) || ctx.destination);
                 // 采样长度不足时循环延音，保证长时值能持续到截断点
                 if (buf.duration > 0 && buf.duration < dur) {
                     src.loop = true;
@@ -1958,7 +1960,7 @@
         gain.gain.exponentialRampToValueAtTime(level, when + 0.003);
         gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.055);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect((typeof window !== 'undefined' && typeof window.getAppAudioOutput === 'function' && window.getAppAudioOutput(ctx)) || ctx.destination);
         osc.start(when);
         osc.stop(when + 0.07);
     }
@@ -3505,6 +3507,7 @@
         defaultBpmFor: defaultBpmFor,
         playbackTempoFor: playbackTempoFor,
         rhythmPatterns: allRhythmPatterns,
+        studentRhythmDescriptors: studentRhythmDescriptors,
         scorePitchQuestion: scorePitchQuestion,
         scoreRhythmQuestion: scoreRhythmQuestion,
         scoreMelodyQuestion: scoreMelodyQuestion,

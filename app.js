@@ -533,10 +533,209 @@ let midiInitialized = false; // 防止重复初始化
 let lastPianoTouchTime = 0;
 const PIANO_TOUCH_LOCK_MS = 300; // 触摸锁持续时间（毫秒）
 
+// ============================================================
+// 全局音量控制（主增益 + 限幅器）
+// 所有播放节点统一接入主增益：调节一次，全 App 声音同步变化
+// ============================================================
+const APP_VOLUME_STORAGE_KEY = 'earTrainingMasterVolume';
+const APP_VOLUME_DEFAULT = 1;   // 100% = 原有音量
+const APP_VOLUME_MAX = 4;       // 400% = 最大放大三倍
+const APP_VOLUME_MIN = 0;
+
+function clampAppVolume(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return APP_VOLUME_DEFAULT;
+    return Math.max(APP_VOLUME_MIN, Math.min(APP_VOLUME_MAX, n));
+}
+
+function loadAppMasterVolume() {
+    try {
+        const raw = localStorage.getItem(APP_VOLUME_STORAGE_KEY);
+        if (raw === null || raw === '') return APP_VOLUME_DEFAULT;
+        return clampAppVolume(parseFloat(raw));
+    } catch (e) {
+        return APP_VOLUME_DEFAULT;
+    }
+}
+
+function saveAppMasterVolume(v) {
+    try { localStorage.setItem(APP_VOLUME_STORAGE_KEY, String(v)); } catch (e) { }
+}
+
+let appMasterVolume = loadAppMasterVolume();
+const appAudioChains = new WeakMap();   // AudioContext -> { input, limiter }
+const appAudioContexts = [];            // 已接入主音量的 AudioContext，用于实时更新增益
+
+// 获取某个 AudioContext 的主音量输入节点；所有发声节点都应连接到这里，而不是直接连 destination
+function getAppAudioOutput(ctx) {
+    const target = ctx || window.audioContext;
+    if (!target) return null;
+    let chain = appAudioChains.get(target);
+    if (!chain) {
+        try {
+            const input = target.createGain();
+            input.gain.value = appMasterVolume;
+            // 限幅器：仅在高音量（>100%）峰值接近 0dB 时介入，避免破音
+            const limiter = target.createDynamicsCompressor();
+            limiter.threshold.value = -1;
+            limiter.knee.value = 0;
+            limiter.ratio.value = 20;
+            limiter.attack.value = 0.002;
+            limiter.release.value = 0.1;
+            input.connect(limiter);
+            limiter.connect(target.destination);
+            chain = { input: input, limiter: limiter };
+        } catch (e) {
+            return target.destination;
+        }
+        appAudioChains.set(target, chain);
+        appAudioContexts.push(target);
+    }
+    return chain.input;
+}
+window.getAppAudioOutput = getAppAudioOutput;
+
+// Tone.js 使用独立音频上下文，这里同步其主输出音量
+function applyToneMasterVolume(v) {
+    if (typeof Tone === 'undefined') return;
+    try {
+        const dest = Tone.Destination || (typeof Tone.getDestination === 'function' ? Tone.getDestination() : null);
+        if (!dest) return;
+        if (v <= 0.0001) {
+            dest.mute = true;
+        } else {
+            dest.mute = false;
+            const db = 20 * Math.log10(v);
+            if (dest.volume) {
+                if (typeof dest.volume.rampTo === 'function') dest.volume.rampTo(db, 0.02);
+                else dest.volume.value = db;
+            }
+        }
+    } catch (e) { /* Tone 未就绪时忽略 */ }
+}
+
+let appVolumeUI = null;
+
+function updateAppVolumeUI() {
+    if (!appVolumeUI) return;
+    const pct = Math.round(appMasterVolume * 100);
+    appVolumeUI.slider.value = String(pct);
+    // 滑杆 0~400 映射到 0~100% 的已填充比例
+    appVolumeUI.slider.style.setProperty('--vol', (pct / APP_VOLUME_MAX) + '%');
+    appVolumeUI.slider.setAttribute('aria-valuetext', pct <= 0 ? '静音' : pct + '%');
+    appVolumeUI.valueEl.textContent = pct <= 0 ? '静音' : pct + '%';
+    const icon = appVolumeUI.icon;
+    if (icon) {
+        icon.className = 'fas ' + (pct <= 0 ? 'fa-volume-xmark' : (pct < 50 ? 'fa-volume-low' : 'fa-volume-high'));
+    }
+    appVolumeUI.fab.classList.toggle('muted', pct <= 0);
+    appVolumeUI.fab.title = '全局音量：' + (pct <= 0 ? '静音' : pct + '%');
+}
+
+function toggleAppVolumePanel(force) {
+    if (!appVolumeUI) return;
+    const open = typeof force === 'boolean' ? force : appVolumeUI.panel.hidden;
+    appVolumeUI.panel.hidden = !open;
+    appVolumeUI.fab.classList.toggle('open', open);
+    appVolumeUI.fab.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function setAppMasterVolume(v, opts) {
+    const next = clampAppVolume(v);
+    appMasterVolume = next;
+    if (!opts || opts.persist !== false) saveAppMasterVolume(next);
+    appAudioContexts.forEach(ctx => {
+        const chain = appAudioChains.get(ctx);
+        if (!chain) return;
+        try {
+            const now = ctx.currentTime;
+            chain.input.gain.cancelScheduledValues(now);
+            chain.input.gain.setTargetAtTime(next, now, 0.02);
+        } catch (e) {
+            try { chain.input.gain.value = next; } catch (e2) { }
+        }
+    });
+    applyToneMasterVolume(next);
+    updateAppVolumeUI();
+}
+
+function initMasterVolumeControl() {
+    if (appVolumeUI && document.getElementById('app-volume-control')) {
+        updateAppVolumeUI();
+        return;
+    }
+    const existing = document.getElementById('app-volume-control');
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+
+    const wrap = document.createElement('div');
+    wrap.id = 'app-volume-control';
+    wrap.innerHTML = `
+        <div class="app-volume-panel" id="app-volume-panel" hidden>
+            <div class="app-volume-head">
+                <span class="app-volume-title">🔊 全局音量</span>
+                <span class="app-volume-value" id="app-volume-value">100%</span>
+            </div>
+            <input type="range" id="app-volume-slider" min="0" max="400" step="5" value="100" aria-label="全局音量调节">
+            <div class="app-volume-scale"><span>静音</span><span>100%</span><span>200%</span><span>400%</span></div>
+            <div class="app-volume-actions">
+                <button type="button" id="app-volume-test" class="app-volume-btn">试听</button>
+                <button type="button" id="app-volume-reset" class="app-volume-btn">重置 100%</button>
+            </div>
+            <div class="app-volume-note">调一次，整个 App 的播放声音一起变化（超过 100% 自动限幅防破音，最高 400%）</div>
+        </div>
+        <button type="button" id="app-volume-fab" class="app-volume-fab" aria-label="全局音量调节" aria-expanded="false" title="全局音量">
+            <i class="fas fa-volume-high" aria-hidden="true"></i>
+        </button>`;
+    document.body.appendChild(wrap);
+
+    const panel = wrap.querySelector('#app-volume-panel');
+    const fab = wrap.querySelector('#app-volume-fab');
+    const slider = wrap.querySelector('#app-volume-slider');
+    const valueEl = wrap.querySelector('#app-volume-value');
+    const icon = wrap.querySelector('#app-volume-fab i');
+
+    fab.addEventListener('click', function (e) {
+        e.stopPropagation();
+        toggleAppVolumePanel();
+        try { ensureAudioReady(); } catch (e2) { }
+    });
+
+    slider.addEventListener('input', function () {
+        const pct = parseInt(this.value, 10) || 0;
+        setAppMasterVolume(pct / 100);
+    });
+
+    const testBtn = wrap.querySelector('#app-volume-test');
+    testBtn.addEventListener('click', function () {
+        Promise.resolve(ensureAudioReady()).then(function () {
+            // 试听音走正常播放通道，听到的就是当前全局音量
+            playNoteWithWebAudio('A4', 1.0, 0.8);
+        }).catch(function (e) { console.warn('音量试听失败：', e); });
+    });
+
+    const resetBtn = wrap.querySelector('#app-volume-reset');
+    resetBtn.addEventListener('click', function () {
+        setAppMasterVolume(APP_VOLUME_DEFAULT);
+    });
+
+    document.addEventListener('click', function (e) {
+        if (!appVolumeUI || appVolumeUI.panel.hidden) return;
+        if (!appVolumeUI.wrap.contains(e.target)) toggleAppVolumePanel(false);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && appVolumeUI && !appVolumeUI.panel.hidden) toggleAppVolumePanel(false);
+    });
+
+    appVolumeUI = { wrap: wrap, panel: panel, fab: fab, slider: slider, valueEl: valueEl, icon: icon };
+    updateAppVolumeUI();
+}
+
 function ensureAudioReady() {
     if (!window.audioContext) {
         window.audioContext = new (window.AudioContext || window.webkitAudioContext)();
     }
+    // 初始化全局主音量链路（所有播放声音都会经过它）
+    getAppAudioOutput(window.audioContext);
     // 首次激活时后台加载真实钢琴采样（失败自动退回合成音色）
     loadPianoSamples();
     if (window.audioContext.state === 'suspended') {
@@ -647,7 +846,7 @@ function playSampleNote(note, duration, volume) {
     gain.gain.exponentialRampToValueAtTime(0.001, end);
 
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getAppAudioOutput(ctx));
     src.start(now);
     src.stop(end + 0.05);
 
@@ -678,7 +877,7 @@ function startSampleNote(note, volume) {
     gain.gain.linearRampToValueAtTime(peak, now + 0.005);
 
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getAppAudioOutput(ctx));
     src.start(now);
 
     activeSampleSources.set(note, { source: src, gain });
@@ -1042,7 +1241,7 @@ function playNoteWithWebAudio(note, duration = 2.5, volume = 1.0) {
     lowpassFilter.Q.value = 0.5;
 
     lowpassFilter.connect(masterGain);
-    masterGain.connect(ctx.destination);
+    masterGain.connect(getAppAudioOutput(ctx));
 
     const oscillators = [];
     const gains = [];
@@ -1158,7 +1357,7 @@ function startNoteWithWebAudio(note, volume = 1.0) {
     lowpassFilter.Q.value = 0.5;
 
     lowpassFilter.connect(masterGain);
-    masterGain.connect(ctx.destination);
+    masterGain.connect(getAppAudioOutput(ctx));
 
     const oscillators = [];
     const gains = [];
@@ -1374,7 +1573,7 @@ function ptPlayClick() {
     g.gain.exponentialRampToValueAtTime(0.2, now + 0.002);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(getAppAudioOutput(ctx));
     osc.start(now);
     osc.stop(now + 0.06);
 }
@@ -4218,6 +4417,9 @@ function init() {
     initEndPage();
     window.addEventListener('resize', () => { invalidatePianoMetrics(); positionBlackKeys(); });
     setupAudioUnlock();
+    // 全局音量调节按钮（所有页面常驻）
+    initMasterVolumeControl();
+    setAppMasterVolume(appMasterVolume, { persist: false });
 
     // 初始化学习功能
     initLearningFeatures();
@@ -10908,11 +11110,14 @@ function buildVexRhythmNotes(descriptors, pitch = 'b/4') {
     const tuplets = [];
     let totalBeats = 0;
 
-    // 1) 创建 VexFlow 音符 / 休止符
+    // 1) 创建 VexFlow 音符 / 休止符（同时记录起始拍位，用于按拍分组符杠）
     const created = descriptors.map(d => {
         const isTriplet = d.duration === 'triplet';
         const isRest = !!d.rest;
         const isGhost = !!d.ghost;
+        const noteBeats = d.beats || 0;
+        const startBeat = totalBeats;
+        const beatNum = Math.floor(startBeat + 0.001);
         let dur;
         if (isRest) {
             // 休止符：时值 + (附点)d + r 后缀（qr/8r/16r/hr/qdr/8dr；三连音用 8r）
@@ -10924,15 +11129,15 @@ function buildVexRhythmNotes(descriptors, pitch = 'b/4') {
         if (isGhost) {
             // 不可见的占位音符：用于把后面的音符推到正确的拍位，不画休止符
             const ghost = new VF.GhostNote({ duration: dur });
-            totalBeats += (d.beats || 0);
-            return { note: ghost, baseDur: isTriplet ? '8' : d.duration, isTriplet: false, isRest: true, isGhost: true, breakBeam: false };
+            totalBeats += noteBeats;
+            return { note: ghost, baseDur: isTriplet ? '8' : d.duration, isTriplet: false, isRest: true, isGhost: true, breakBeam: false, startBeat, beatNum };
         }
         const note = new VF.StaveNote({ keys: [pitch], duration: dur });
         // 附点（音符与休止符都需手动 addDot 渲染出圆点）
         if (d.dots && !isTriplet) note.addDot(0);
         if (!isRest) note.setStemDirection(VF.Stem.UP);
-        totalBeats += (d.beats || 0);
-        return { note, baseDur: isTriplet ? '8' : d.duration, isTriplet, isRest, breakBeam: !!d.breakBeam };
+        totalBeats += noteBeats;
+        return { note, baseDur: isTriplet ? '8' : d.duration, isTriplet, isRest, breakBeam: !!d.breakBeam, startBeat, beatNum };
     });
 
     // 2) 三连音分组
@@ -10944,25 +11149,47 @@ function buildVexRhythmNotes(descriptors, pitch = 'b/4') {
     created.forEach(it => { if (it.isTriplet && !it.isGhost) tripRun.push(it.note); else flushTriplet(); });
     flushTriplet();
 
-    // 3) 符杠：连续八分/十六分音符（跳过休止符），遇断点/长音符/休止符断开
+    // 3) 符杠：连续八分/十六分音符（跳过休止符）
+    //    断开条件：休止符 / 长音符 / Ghost 占位、显式 breakBeam、跨四分拍边界；
+    //    三连音独立成组且组内不按拍位拆散（与旋律 calculateBeamGroups 的按拍规则一致）
     let beamRun = [];
+    let beamRunBeatNum = null;
+    let beamRunTriplet = false;
+    const beamGroups = [];
     const flushBeam = () => {
-        if (beamRun.length > 1) beams.push(...VF.Beam.generateBeams(beamRun, { stem_direction: VF.Stem.UP }));
+        if (beamRun.length > 1) {
+            beams.push(...VF.Beam.generateBeams(beamRun, { stem_direction: VF.Stem.UP }));
+            beamGroups.push(beamRun.slice());
+        }
         beamRun = [];
+        beamRunBeatNum = null;
+        beamRunTriplet = false;
     };
     created.forEach(it => {
         const beamable = !it.isRest && (it.baseDur === '8' || it.baseDur === '16');
-        if (beamable) {
-            beamRun.push(it.note);
-            if (it.breakBeam) flushBeam();
-        } else {
+        if (!beamable) {
             flushBeam();
+            return;
         }
+        if (beamRun.length > 0) {
+            if (beamRunTriplet !== !!it.isTriplet) {
+                flushBeam();
+            } else if (!it.isTriplet && beamRunBeatNum !== it.beatNum) {
+                // 自由单音符只在同一拍内相连，避免跨拍错误连符杠
+                flushBeam();
+            }
+        }
+        if (beamRun.length === 0) {
+            beamRunBeatNum = it.beatNum;
+            beamRunTriplet = !!it.isTriplet;
+        }
+        beamRun.push(it.note);
+        if (it.breakBeam) flushBeam();
     });
     flushBeam();
 
     created.forEach(it => notes.push(it.note));
-    return { notes, beams, tuplets, totalBeats: Math.round(totalBeats * 1000) / 1000 };
+    return { notes, beams, tuplets, beamGroups, totalBeats: Math.round(totalBeats * 1000) / 1000 };
 }
 
 // 渲染节奏五线谱（按小节分段，显示小节线）
@@ -12751,7 +12978,7 @@ function playWoodBlockSound() {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05); // 50ms快速衰减
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getAppAudioOutput(ctx));
 
     osc.start(now);
     osc.stop(now + 0.05);
