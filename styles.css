@@ -4123,6 +4123,63 @@ select.form-input {
     margin: 0;
 }
 
+/* 华为/鸿蒙：全屏长按保存层（不依赖弹窗、新窗口、下载器） */
+.screenshot-save-layer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3000;
+    background: #000;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.screenshot-save-layer-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    background: #111;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+    flex-shrink: 0;
+}
+
+.screenshot-save-layer-title {
+    color: #80cbc4;
+    font-weight: 600;
+    font-size: 0.95rem;
+}
+
+.screenshot-save-layer-body {
+    flex: 1;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px;
+    text-align: center;
+}
+
+.screenshot-save-layer-hint {
+    color: #fff;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    margin: 0 0 10px;
+}
+
+.screenshot-save-layer-img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+    -webkit-user-select: auto;
+    user-select: auto;
+    -webkit-touch-callout: default;
+    -webkit-user-drag: auto;
+    pointer-events: auto;
+}
+
 /* 学习路径推荐内容 */
 .path-item {
     padding: 16px;

@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>华为/鸿蒙截图保存诊断</title>
+    <link rel="stylesheet" href="../styles.css">
+    <style>
+        body { padding: 14px; color: #eee; background: #101820; user-select: text; -webkit-user-select: text; }
+        h1 { font-size: 1.05rem; margin-bottom: 10px; color: #80cbc4; }
+        h2 { font-size: 0.95rem; margin: 14px 0 8px; color: #ffd166; }
+        pre { white-space: pre-wrap; word-break: break-all; font: 12px/1.55 Menlo, monospace; background: #16222c; border: 1px solid #2b4254; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+        .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+        .btns button { padding: 8px 12px; border-radius: 8px; border: 1px solid #4db6ac; background: #1d3b44; color: #fff; font-size: 13px; }
+        .test-img { display: block; width: 100%; height: auto; margin: 6px 0 14px; border: 1px solid #4db6ac; border-radius: 6px; -webkit-user-select: auto; user-select: auto; -webkit-touch-callout: default; }
+        .tip { color: #ffd166; font-size: 13px; line-height: 1.6; margin-bottom: 8px; }
+    </style>
+</head>
+
+<body>
+    <h1>华为 / 鸿蒙截图保存诊断</h1>
+    <p class="tip">用法：打开后先看下方“环境信息”，再分别长按三张测试图并点击各按钮，把本页完整截图发回老师。</p>
+    <pre id="info">加载中…</pre>
+
+    <h2>① 环境信息</h2>
+    <pre id="log"></pre>
+
+    <h2>② 三张测试图（请分别长按，观察是否弹出「保存图片 / 保存到相册」）</h2>
+    <p class="tip">A. data URL 图片</p>
+    <img id="img-data" class="test-img" alt="data URL 测试图" />
+    <p class="tip">B. blob URL 图片</p>
+    <img id="img-blob" class="test-img" alt="blob URL 测试图" />
+    <p class="tip">C. 同源虚拟地址图片（需 service worker 接管）</p>
+    <img id="img-virtual" class="test-img" alt="虚拟地址测试图" />
+
+    <h2>③ 下载按钮测试（观察是否出现「暂无可用打开方式」或开始下载）</h2>
+    <div class="btns">
+        <button type="button" id="btn-dl-data">下载 data URL</button>
+        <button type="button" id="btn-dl-blob">下载 blob URL</button>
+        <button type="button" id="btn-dl-virtual">下载虚拟 URL</button>
+    </div>
+
+    <h2>④ 新窗口测试</h2>
+    <div class="btns">
+        <button type="button" id="btn-open-data">新窗口 data URL</button>
+        <button type="button" id="btn-open-blob">新窗口 blob URL</button>
+        <button type="button" id="btn-open-virtual">新窗口虚拟 URL</button>
+    </div>
+
+    <h2>⑤ 系统分享测试</h2>
+    <div class="btns">
+        <button type="button" id="btn-share">直接调用 navigator.share（文件）</button>
+    </div>
+
+    <script>
+        (function () {
+            const logEl = document.getElementById('log');
+            const infoEl = document.getElementById('info');
+            const fileName = '华为保存诊断_测试.png';
+            const SCREENSHOT_CACHE = 'ear-training-screenshot-v1';
+
+            function log(msg) {
+                const t = new Date().toISOString().slice(11, 19);
+                logEl.textContent += '[' + t + '] ' + msg + '\n';
+            }
+            function errText(err) {
+                if (!err) return String(err);
+                return (err.name || 'Error') + ': ' + (err.message || err);
+            }
+
+            // 生成一张小测试图（深色底 + 白字），便于在相册中确认内容
+            function makeDataUrl() {
+                const canvas = document.createElement('canvas');
+                canvas.width = 360;
+                canvas.height = 160;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#1a2a3a';
+                ctx.fillRect(0, 0, 360, 160);
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 22px sans-serif';
+                ctx.fillText('华为保存诊断图', 60, 70);
+                ctx.font = '14px sans-serif';
+                ctx.fillText(new Date().toLocaleString(), 40, 108);
+                return canvas.toDataURL('image/png');
+            }
+            function dataUrlToBlob(dataUrl) {
+                const parts = dataUrl.split(',');
+                const mime = (/^data:([^;,]+)/i.exec(parts[0]) || [])[1] || 'image/png';
+                const raw = atob(parts[1]);
+                const bytes = new Uint8Array(raw.length);
+                for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+                return new Blob([bytes], { type: mime });
+            }
+
+            const dataUrl = makeDataUrl();
+            const blob = dataUrlToBlob(dataUrl);
+            const blobUrl = URL.createObjectURL(blob);
+            let virtualUrl = '';
+
+            document.getElementById('img-data').src = dataUrl;
+            document.getElementById('img-blob').src = blobUrl;
+
+            // 基础能力信息
+            (function renderInfo() {
+                let canShareResult = 'navigator.share 不存在';
+                try {
+                    if (typeof navigator.share === 'function') {
+                        if (typeof navigator.canShare === 'function') {
+                            try {
+                                canShareResult = 'canShare({files})=' + String(navigator.canShare({ files: [new File([blob], fileName, { type: 'image/png' })] }));
+                            } catch (e) {
+                                canShareResult = 'canShare 异常: ' + errText(e);
+                            }
+                        } else {
+                            canShareResult = '存在 navigator.share，但没有 canShare';
+                        }
+                    }
+                } catch (e) { canShareResult = '检测异常: ' + errText(e); }
+                const lines = [
+                    'UA: ' + navigator.userAgent,
+                    'URL: ' + location.href,
+                    '协议: ' + location.protocol + '  isSecureContext=' + !!window.isSecureContext,
+                    'serviceWorker: ' + ('serviceWorker' in navigator) + '  controller=' + !!(navigator.serviceWorker && navigator.serviceWorker.controller),
+                    'caches: ' + (typeof caches !== 'undefined') + '  CacheStorage: ' + (typeof window.CacheStorage !== 'undefined'),
+                    'File: ' + (typeof File !== 'undefined') + '  Blob: ' + (typeof Blob !== 'undefined'),
+                    'navigator.share: ' + (typeof navigator.share) + '  ' + canShareResult,
+                    'dataUrl 长度: ' + dataUrl.length + '  blob 大小: ' + blob.size,
+                    '当前桌面模式: ' + (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+                ];
+                infoEl.textContent = lines.join('\n');
+            })();
+
+            // 准备同源虚拟图片地址（写 Cache Storage + 等待 SW 接管）
+            async function initVirtualUrl() {
+                if (!('serviceWorker' in navigator)) {
+                    log('serviceWorker 不可用，虚拟地址不可测');
+                    return;
+                }
+                try {
+                    const reg = await navigator.serviceWorker.register('../sw.js');
+                    await navigator.serviceWorker.ready;
+                    log('SW 注册成功 scope=' + reg.scope + ' controller=' + !!navigator.serviceWorker.controller);
+                } catch (e) {
+                    log('SW 注册失败: ' + errText(e));
+                    return;
+                }
+                if (!navigator.serviceWorker.controller) {
+                    log('当前页面尚未被 SW 接管：请刷新本页一次再测 C / 虚拟 URL 按钮');
+                    return;
+                }
+                if (typeof caches === 'undefined') {
+                    log('caches 不可用，无法写入虚拟地址');
+                    return;
+                }
+                try {
+                    const href = new URL('__screenshot/diagnose-' + Date.now() + '.png', location.href).href;
+                    const cache = await caches.open(SCREENSHOT_CACHE);
+                    await cache.put(href, new Response(blob, { headers: { 'Content-Type': 'image/png' } }));
+                    virtualUrl = href;
+                    document.getElementById('img-virtual').src = href;
+                    log('虚拟图片地址已写入并显示: ' + href);
+                } catch (e) {
+                    log('写入虚拟地址失败: ' + errText(e));
+                }
+            }
+            function testDownload(url, label) {
+                if (!url) {
+                    log(label + '：无可用 URL（例如虚拟地址未就绪）');
+                    return;
+                }
+                try {
+                    const a = document.createElement('a');
+                    a.download = fileName;
+                    a.href = url;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    log(label + '：已触发，请观察是否开始下载或弹出「暂无可用打开方式」');
+                } catch (e) {
+                    log(label + ' 失败：' + errText(e));
+                }
+            }
+
+            function testOpen(url, label) {
+                if (!url) {
+                    log(label + '：无可用 URL（例如虚拟地址未就绪）');
+                    return;
+                }
+                try {
+                    const w = window.open(url, '_blank');
+                    log(label + '：返回值=' + (w ? '非 null（但不代表真的打开了）' : 'null（被拦截）'));
+                } catch (e) {
+                    log(label + ' 失败：' + errText(e));
+                }
+            }
+
+            async function testShare() {
+                try {
+                    if (typeof navigator.share !== 'function') {
+                        log('navigator.share 不可用');
+                        return;
+                    }
+                    const file = new File([blob], fileName, { type: 'image/png' });
+                    log('准备直接调用 navigator.share({files:[File]})…');
+                    await navigator.share({ files: [file], title: fileName });
+                    log('navigator.share 调用成功');
+                } catch (e) {
+                    log('navigator.share 失败：' + errText(e));
+                }
+            }
+
+            document.getElementById('btn-dl-data').addEventListener('click', () => testDownload(dataUrl, '下载 data URL'));
+            document.getElementById('btn-dl-blob').addEventListener('click', () => testDownload(blobUrl, '下载 blob URL'));
+            document.getElementById('btn-dl-virtual').addEventListener('click', () => testDownload(virtualUrl, '下载虚拟 URL'));
+            document.getElementById('btn-open-data').addEventListener('click', () => testOpen(dataUrl, '新窗口 data URL'));
+            document.getElementById('btn-open-blob').addEventListener('click', () => testOpen(blobUrl, '新窗口 blob URL'));
+            document.getElementById('btn-open-virtual').addEventListener('click', () => testOpen(virtualUrl, '新窗口虚拟 URL'));
+            document.getElementById('btn-share').addEventListener('click', testShare);
+
+            initVirtualUrl();
+        })();
+    </script>
+</body>
+
+</html>

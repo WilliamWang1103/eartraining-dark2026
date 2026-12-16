@@ -26,6 +26,18 @@
         </div>
     </div>
 
+    <!-- 与 index.html 一致的全屏长按保存层结构 -->
+    <div id="screenshot-save-layer" class="screenshot-save-layer" style="display: none;">
+        <div class="screenshot-save-layer-bar">
+            <button type="button" class="modal-btn secondary" id="screenshot-save-layer-close">← 返回</button>
+            <span class="screenshot-save-layer-title">长按图片保存到相册</span>
+        </div>
+        <div class="screenshot-save-layer-body">
+            <p class="screenshot-save-layer-hint">请长按下方图片，选择「保存到相册 / 保存图片 / 下载图片」</p>
+            <img id="screenshot-save-layer-img" class="screenshot-save-layer-img" alt="成绩截图，长按保存" />
+        </div>
+    </div>
+
     <script>
         window.isTeacherUser = function () { return false; };
         window.getSavedUserInfo = function () {
@@ -63,26 +75,55 @@
                 ok(dataURLToBlob('not-a-data-url') === null, 'dataURLToBlob 对非法输入返回 null');
 
                 const info = createScreenshotResource(dataUrl, '华为测试.png');
-                ok(typeof info.blobUrl === 'string' && info.blobUrl.indexOf('blob:') === 0, '导出资源生成 blob: URL');
+                ok(info.virtualUrl === '' && info.dataUrl === dataUrl, '导出资源默认不生成虚拟地址，保留 data URL');
                 ok(info.file instanceof File && info.file.name === '华为测试.png' && info.file.type === 'image/png', '导出资源生成正确 File（名称/类型）');
 
-                // 3. 华为预览：使用 blob URL、显示“保存到相册”、提示文案包含保存方式
-                renderScreenshotPreview(dataUrl, '华为测试.png', { device: 'huawei' });
+                // 3. 虚拟截图地址（Service Worker 缓存）
+                const vPath = buildScreenshotVirtualUrl('华为测试.png');
+                ok(typeof vPath === 'string' && vPath.indexOf('/__screenshot/') !== -1 && /\.png$/.test(vPath), '生成同源虚拟截图地址（__screenshot/*.png）');
+                const realCaches = window.caches;
+                const stored = {};
+                let openedCacheName = '';
+                const fakeCache = {
+                    keys: () => Promise.resolve(Object.keys(stored).map(k => ({ url: k }))),
+                    delete: (k) => { delete stored[typeof k === 'string' ? k : k.url]; return Promise.resolve(true); },
+                    put: (k, v) => { stored[k] = v; return Promise.resolve(); }
+                };
+                Object.defineProperty(window, 'caches', { value: { open: (name) => { openedCacheName = name; return Promise.resolve(fakeCache); } }, configurable: true });
+                Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {} }, configurable: true });
+                const vUrl = await createServiceWorkerImageUrl(blob, '华为测试.png');
+                ok(vUrl.indexOf('/__screenshot/') !== -1 && vUrl.indexOf('blob:') === -1, 'SW 接管时返回虚拟图片地址（非 blob:）');
+                ok(openedCacheName === SCREENSHOT_SW_CACHE && stored[vUrl] instanceof Response, '截图 Blob 写入临时截图缓存');
+                const prepInfo = createScreenshotResource(dataUrl, '准备测试.png');
+                const prepUrl = await prepareScreenshotVirtualUrl(prepInfo, { device: 'huawei' });
+                ok(prepUrl === prepInfo.virtualUrl && prepUrl.indexOf('/__screenshot/') !== -1, '华为设备准备虚拟地址并写回资源信息');
+                const androidInfo = createScreenshotResource(dataUrl, '安卓测试.png');
+                const androidUrl = await prepareScreenshotVirtualUrl(androidInfo, { device: 'android' });
+                ok(androidUrl === '' && androidInfo.virtualUrl === '', '非华为设备不创建虚拟地址');
+                try { delete window.caches; } catch (e) { }
+                try { delete navigator.serviceWorker; } catch (e) { }
+
+                // 3b. 华为预览：优先虚拟图片地址、显示“保存到相册”、提示文案包含保存方式
+                const testVirtualUrl = new URL('__screenshot/test-huawei.png', location.href).href;
+                renderScreenshotPreview(dataUrl, '华为测试.png', { device: 'huawei', virtualUrl: testVirtualUrl });
                 const img = document.getElementById('screenshot-preview-img');
                 const saveBtn = document.getElementById('screenshot-save-album-btn');
                 const hint = document.getElementById('screenshot-hint');
-                ok(img.src.indexOf('blob:') === 0, '华为预览图使用 blob: URL 而非 data URL');
+                const layer = document.getElementById('screenshot-save-layer');
+                const layerImg = document.getElementById('screenshot-save-layer-img');
+                ok(img.src === testVirtualUrl && img.src.indexOf('blob:') === -1, '华为预览图优先使用同源虚拟图片地址');
                 ok(document.getElementById('screenshot-modal').style.display === 'flex', '华为预览弹窗正常显示');
                 ok(saveBtn.style.display !== 'none', '华为显示「保存到相册」按钮');
-                ok(hint.innerHTML.indexOf('保存到相册') !== -1 && hint.innerHTML.indexOf('保存到图库') !== -1, '华为提示文案说明系统面板保存方式');
+                ok(hint.innerHTML.indexOf('保存到相册') !== -1 && hint.innerHTML.indexOf('保存到图库') !== -1, '华为提示文案说明保存到相册方式');
                 const openBtn = document.getElementById('screenshot-open-btn');
-                ok(openBtn.style.display !== 'none' && typeof openBtn.onclick === 'function', '华为显示「新窗口打开」按钮');
-                const realOpen = window.open;
-                let openUrlArg = null;
-                window.open = (u) => { openUrlArg = u; return {}; };
+                ok(openBtn.style.display !== 'none' && openBtn.textContent === '长按保存大图', '华为按钮改为「长按保存大图」');
                 openBtn.onclick();
-                window.open = realOpen;
-                ok(typeof openUrlArg === 'string' && openUrlArg.indexOf('blob:') === 0 && openUrlArg === img.src && hint.innerHTML.indexOf('长按图片') !== -1, '新窗口打开使用 blob URL 并提示长按保存');
+                ok(layer.style.display === 'flex' && layerImg.src === testVirtualUrl, '「长按保存大图」打开全屏长按保存层（虚拟地址）');
+                closeScreenshotSaveLayer();
+                ok(layer.style.display === 'none' && !layerImg.hasAttribute('src'), '关闭全屏长按保存层后清空图片');
+                // 虚拟地址不可用时预览回退 data URL，而不是 blob:
+                renderScreenshotPreview(dataUrl, '华为回退.png', { device: 'huawei' });
+                ok(img.src === dataUrl, '虚拟地址不可用时华为预览回退 data URL');
 
                 // 4. 桌面端：不显示“保存到相册”，行为保持下载
                 renderScreenshotPreview(dataUrl, '桌面测试.png', { device: 'desktop' });
@@ -99,9 +140,9 @@
                 const touchCallout = computed.getPropertyValue('-webkit-touch-callout').trim();
                 const supportsTouchCallout = touchCallout !== '' || computed.webkitTouchCallout !== undefined;
                 ok(!supportsTouchCallout || touchCallout === 'default', '预览图 -webkit-touch-callout 为 default（浏览器支持时校验）');
-                // 6. 保存优先级：Web Share -> Blob 下载 -> 新窗口打开
+                // 6. 保存优先级：Web Share -> 全屏长按保存层 -> 下载 -> 新窗口打开
                 const shareInfo = createScreenshotResource(dataUrl, '排序测试.png');
-                let shareArgs = null, shareCalls = 0, downloadCalls = 0, openCalls = 0, openArg = null;
+                let shareArgs = null, shareCalls = 0, downloadCalls = 0, openCalls = 0, openArg = null, layerCalls = 0;
                 let r = await saveScreenshotToAlbum(shareInfo, {
                     canShare: (p) => !!(p && p.files && p.files.length === 1),
                     share: (p) => { shareCalls++; shareArgs = p; return Promise.resolve(); },
@@ -120,6 +161,24 @@
                 });
                 ok(r === 'cancelled' && shareCalls === 1 && downloadCalls === 0, '用户取消系统分享时静默返回且不触发下载');
 
+                shareCalls = 0; downloadCalls = 0; layerCalls = 0;
+                r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: () => false,
+                    openSaveLayer: () => { layerCalls++; return true; },
+                    download: () => { downloadCalls++; return true; },
+                    openWindow: () => { openCalls++; return {}; }
+                });
+                ok(r === 'layer' && layerCalls === 1 && downloadCalls === 0, '华为无系统分享时优先打开全屏长按保存层（不触发下载）');
+
+                shareCalls = 0; downloadCalls = 0; layerCalls = 0;
+                r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: () => false,
+                    openSaveLayer: () => { layerCalls++; return false; },
+                    download: () => { downloadCalls++; return true; },
+                    openWindow: () => { openCalls++; return {}; }
+                });
+                ok(r === 'download' && layerCalls === 1 && downloadCalls === 1, '长按保存层不可用时回退到下载');
+
                 shareCalls = 0; downloadCalls = 0;
                 r = await saveScreenshotToAlbum(shareInfo, {
                     canShare: () => true,
@@ -127,7 +186,7 @@
                     download: () => { downloadCalls++; return true; },
                     openWindow: () => { openCalls++; return {}; }
                 });
-                ok(r === 'download' && shareCalls === 1 && downloadCalls === 1, '系统分享失败时回退到 Blob 下载');
+                ok(r === 'download' && shareCalls === 1 && downloadCalls === 1, '系统分享失败时回退到下载');
 
                 shareCalls = 0; downloadCalls = 0;
                 r = await saveScreenshotToAlbum(shareInfo, {
@@ -138,13 +197,15 @@
                 });
                 ok(r === 'download' && shareCalls === 0 && downloadCalls === 1, '不支持 Web Share 时直接走下载');
 
+                shareInfo.virtualUrl = new URL('__screenshot/open-test.png', location.href).href;
                 downloadCalls = 0; openCalls = 0; openArg = null;
                 r = await saveScreenshotToAlbum(shareInfo, {
                     canShare: () => false,
                     download: () => { downloadCalls++; return false; },
                     openWindow: (u) => { openCalls++; openArg = u; return {}; }
                 });
-                ok(r === 'open' && downloadCalls === 1 && openCalls === 1 && openArg === shareInfo.blobUrl, '下载失败时新窗口打开 blob 图片');
+                ok(r === 'open' && downloadCalls === 1 && openCalls === 1 && openArg === shareInfo.virtualUrl, '下载失败时新窗口打开同源虚拟图片地址');
+                shareInfo.virtualUrl = '';
 
                 r = await saveScreenshotToAlbum(shareInfo, {
                     canShare: () => false,
@@ -155,6 +216,26 @@
 
                 r = await saveScreenshotToAlbum(null, {});
                 ok(r === 'none', '空资源返回 none');
+
+                // 7. 下载使用虚拟地址 / data URL（绝不使用 blob:）
+                const realAnchorClick = HTMLAnchorElement.prototype.click;
+                let lastAnchor = null;
+                HTMLAnchorElement.prototype.click = function () { lastAnchor = this; };
+                const dlInfo = createScreenshotResource(dataUrl, '下载测试.png');
+                dlInfo.virtualUrl = new URL('__screenshot/dl-test.png', location.href).href;
+                ok(triggerScreenshotDownload(dlInfo) === true && lastAnchor && lastAnchor.getAttribute('href') === dlInfo.virtualUrl && lastAnchor.download === '下载测试.png', '下载优先使用同源虚拟图片地址');
+                lastAnchor = null;
+                const dlInfo2 = createScreenshotResource(dataUrl, '下载兜底.png');
+                ok(triggerScreenshotDownload(dlInfo2) === true && lastAnchor && lastAnchor.getAttribute('href') === dataUrl, '虚拟地址不可用时下载回退到 data URL（不使用 blob:）');
+                HTMLAnchorElement.prototype.click = realAnchorClick;
+
+                // 8. 华为点击「保存到相册」：无系统分享时直接进入全屏长按保存层
+                const clickVirtualUrl = new URL('__screenshot/click-test.png', location.href).href;
+                renderScreenshotPreview(dataUrl, '华为点击.png', { device: 'huawei', virtualUrl: clickVirtualUrl, canShare: () => false });
+                document.getElementById('screenshot-save-album-btn').onclick();
+                for (let i = 0; i < 12; i++) await Promise.resolve();
+                ok(layer.style.display === 'flex' && layerImg.src === clickVirtualUrl, '华为点「保存到相册」无系统分享时打开全屏长按保存层');
+                closeScreenshotSaveLayer();
             } catch (e) {
                 fail++;
                 lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));

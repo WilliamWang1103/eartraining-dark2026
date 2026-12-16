@@ -40,7 +40,7 @@
         })();
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-    <link rel="stylesheet" href="styles.css?v=20261216a">
+    <link rel="stylesheet" href="styles.css?v=20261216b">
 
 </head>
 
@@ -1822,6 +1822,18 @@
             </div>
         </div>
 
+        <!-- 华为/鸿蒙：全屏长按保存层（不依赖弹窗、新窗口、下载器，长按图片即可保存到相册） -->
+        <div id="screenshot-save-layer" class="screenshot-save-layer" style="display: none;">
+            <div class="screenshot-save-layer-bar">
+                <button type="button" class="modal-btn secondary" id="screenshot-save-layer-close" onclick="closeScreenshotSaveLayer()">← 返回</button>
+                <span class="screenshot-save-layer-title">长按图片保存到相册</span>
+            </div>
+            <div class="screenshot-save-layer-body">
+                <p class="screenshot-save-layer-hint">请长按下方图片，选择「保存到相册 / 保存图片 / 下载图片」</p>
+                <img id="screenshot-save-layer-img" class="screenshot-save-layer-img" alt="成绩截图，长按保存" />
+            </div>
+        </div>
+
         <!-- 学习路径推荐弹窗 -->
         <div id="report-modal" class="modal" style="display: none;">
             <div class="modal-content smart-modal" style="max-width: 500px;">
@@ -2156,9 +2168,9 @@
         </div>
 
         <!-- 所有 JavaScript 逻辑已移至 app.js -->
-        <script src="app.js?v=20261216a"></script>
+        <script src="app.js?v=20261216b"></script>
         <!-- 综合考试 · 作业模块（依赖 app.js 的公共组件与 MusicXmlCore） -->
-        <script src="homework.js?v=20261216a"></script>
+        <script src="homework.js?v=20261216b"></script>
     </div>
 
     <script>
