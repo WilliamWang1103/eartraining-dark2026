@@ -3918,6 +3918,7 @@ select.form-input {
 
 .modal-footer {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 12px;
     padding: 16px 24px;
@@ -4103,6 +4104,16 @@ select.form-input {
     border-radius: 8px;
     border: 1px solid rgba(255, 255, 255, 0.15);
     margin-bottom: 12px;
+}
+
+/* 华为 / 鸿蒙浏览器长按保存图片需要恢复原生选择与长按菜单（覆盖全局 * { user-select: none }） */
+#screenshot-modal .screenshot-preview-img,
+#screenshot-modal .screenshot-preview-img img {
+    -webkit-user-select: auto;
+    user-select: auto;
+    -webkit-touch-callout: default;
+    -webkit-user-drag: auto;
+    pointer-events: auto;
 }
 
 .screenshot-hint {

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>huawei-save-test</title>
+    <link rel="stylesheet" href="../styles.css">
+</head>
+
+<body>
+    <pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+
+    <!-- 与 index.html 一致的截图预览弹窗结构 -->
+    <div id="screenshot-modal" class="modal" style="display:none;">
+        <div class="modal-content smart-modal">
+            <div class="modal-body" style="text-align:center;">
+                <img id="screenshot-preview-img" class="screenshot-preview-img" alt="导出结果" />
+                <p class="screenshot-hint" id="screenshot-hint"></p>
+            </div>
+            <div class="modal-footer">
+                <button class="modal-btn secondary" id="screenshot-close-btn">关闭</button>
+                <button class="modal-btn primary" id="screenshot-save-album-btn" style="display: none;">保存到相册</button>
+                <button class="modal-btn secondary" id="screenshot-open-btn" style="display: none;">新窗口打开</button>
+                <button class="modal-btn primary" id="screenshot-download-btn">下载图片</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        window.isTeacherUser = function () { return false; };
+        window.getSavedUserInfo = function () {
+            return { school: '测试学校', majorClass: '2026级音乐学3班', name: '测试学生', saved: true };
+        };
+        localStorage.setItem('userInfo', JSON.stringify(window.getSavedUserInfo()));
+    </script>
+    <script src="../lib/vexflow-min.js"></script>
+    <script src="../lib/musicxml-core.js"></script>
+    <script src="../app.js"></script>
+    <script>
+        (async function () {
+            const lines = [];
+            let pass = 0, fail = 0;
+            function ok(cond, msg) {
+                if (cond) { pass++; lines.push('PASS ' + msg); }
+                else { fail++; lines.push('FAIL ' + msg); }
+            }
+            try {
+                // 1. 设备识别：华为 / 鸿蒙多版本 UA 均识别为 huawei
+                ok(detectDeviceKind('Mozilla/5.0 (Linux; Android 12; HUAWEI NOH-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/99.0.4844.88 HuaweiBrowser/14.0.0.320 Mobile Safari/537.36') === 'huawei', '识别华为浏览器（HUAWEI + HuaweiBrowser）');
+                ok(detectDeviceKind('Mozilla/5.0 (Linux; HarmonyOS; HUAWEI)') === 'huawei', '识别 HarmonyOS 华为机型');
+                ok(detectDeviceKind('Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 ArkWeb/5.0') === 'huawei', '识别鸿蒙 NEXT（OpenHarmony + ArkWeb）');
+                ok(detectDeviceKind('Mozilla/5.0 (Linux; Android 12; NOH-AN00; HMSCore) AppleWebKit/537.36') === 'huawei', '识别 HMSCore 华为机型');
+                ok(detectDeviceKind('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)') === 'ios', 'iPhone 仍识别为 ios');
+                ok(detectDeviceKind('Mozilla/5.0 (Linux; Android 13; Pixel)') === 'android', 'Android 仍识别为 android');
+                ok(detectDeviceKind('Mozilla/5.0 MicroMessenger/8.0') === 'wechat', '微信内置浏览器仍识别为 wechat');
+                ok(detectDeviceKind('Mozilla/5.0 (Macintosh; Intel Mac OS X)') === 'desktop', '桌面浏览器仍识别为 desktop');
+                ok(installGuideManager.detectDeviceFromUA('Mozilla/5.0 (Phone; OpenHarmony 5.0) ArkWeb/5.0') === 'huawei', '安装引导复用统一设备识别');
+
+                // 2. dataURL 转 Blob / 资源信息
+                const dataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+                const blob = dataURLToBlob(dataUrl);
+                ok(blob instanceof Blob && blob.type === 'image/png' && blob.size === 8, 'dataURLToBlob 正确转换类型与字节数');
+                ok(dataURLToBlob('not-a-data-url') === null, 'dataURLToBlob 对非法输入返回 null');
+
+                const info = createScreenshotResource(dataUrl, '华为测试.png');
+                ok(typeof info.blobUrl === 'string' && info.blobUrl.indexOf('blob:') === 0, '导出资源生成 blob: URL');
+                ok(info.file instanceof File && info.file.name === '华为测试.png' && info.file.type === 'image/png', '导出资源生成正确 File（名称/类型）');
+
+                // 3. 华为预览：使用 blob URL、显示“保存到相册”、提示文案包含保存方式
+                renderScreenshotPreview(dataUrl, '华为测试.png', { device: 'huawei' });
+                const img = document.getElementById('screenshot-preview-img');
+                const saveBtn = document.getElementById('screenshot-save-album-btn');
+                const hint = document.getElementById('screenshot-hint');
+                ok(img.src.indexOf('blob:') === 0, '华为预览图使用 blob: URL 而非 data URL');
+                ok(document.getElementById('screenshot-modal').style.display === 'flex', '华为预览弹窗正常显示');
+                ok(saveBtn.style.display !== 'none', '华为显示「保存到相册」按钮');
+                ok(hint.innerHTML.indexOf('保存到相册') !== -1 && hint.innerHTML.indexOf('保存到图库') !== -1, '华为提示文案说明系统面板保存方式');
+                const openBtn = document.getElementById('screenshot-open-btn');
+                ok(openBtn.style.display !== 'none' && typeof openBtn.onclick === 'function', '华为显示「新窗口打开」按钮');
+                const realOpen = window.open;
+                let openUrlArg = null;
+                window.open = (u) => { openUrlArg = u; return {}; };
+                openBtn.onclick();
+                window.open = realOpen;
+                ok(typeof openUrlArg === 'string' && openUrlArg.indexOf('blob:') === 0 && openUrlArg === img.src && hint.innerHTML.indexOf('长按图片') !== -1, '新窗口打开使用 blob URL 并提示长按保存');
+
+                // 4. 桌面端：不显示“保存到相册”，行为保持下载
+                renderScreenshotPreview(dataUrl, '桌面测试.png', { device: 'desktop' });
+                ok(saveBtn.style.display === 'none', '桌面端隐藏「保存到相册」按钮');
+                ok(openBtn.style.display === 'none', '非华为端隐藏「新窗口打开」按钮');
+                ok(hint.innerHTML.indexOf('下载图片') !== -1, '桌面端提示点击下载图片');
+
+                // 5. CSS：预览图恢复原生选择 / 长按菜单（覆盖全局 user-select:none）
+                renderScreenshotPreview(dataUrl, 'CSS测试.png', { device: 'huawei' });
+                const computed = getComputedStyle(img);
+                ok(computed.userSelect !== 'none', '预览图 user-select 不为 none');
+                ok(computed.getPropertyValue('-webkit-user-select').trim() !== 'none', '预览图 -webkit-user-select 不为 none');
+                // -webkit-touch-callout 为 WebKit 专有属性：Chrome 会丢弃，Safari / 华为 WebKit 内核可读取
+                const touchCallout = computed.getPropertyValue('-webkit-touch-callout').trim();
+                const supportsTouchCallout = touchCallout !== '' || computed.webkitTouchCallout !== undefined;
+                ok(!supportsTouchCallout || touchCallout === 'default', '预览图 -webkit-touch-callout 为 default（浏览器支持时校验）');
+                // 6. 保存优先级：Web Share -> Blob 下载 -> 新窗口打开
+                const shareInfo = createScreenshotResource(dataUrl, '排序测试.png');
+                let shareArgs = null, shareCalls = 0, downloadCalls = 0, openCalls = 0, openArg = null;
+                let r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: (p) => !!(p && p.files && p.files.length === 1),
+                    share: (p) => { shareCalls++; shareArgs = p; return Promise.resolve(); },
+                    download: () => { downloadCalls++; return true; },
+                    openWindow: (u) => { openCalls++; openArg = u; return {}; }
+                });
+                ok(r === 'share' && shareCalls === 1 && downloadCalls === 0, '支持 Web Share 时优先调用系统分享');
+                ok(shareArgs && shareArgs.files && shareArgs.files[0] instanceof File && shareArgs.files[0].name === '排序测试.png', '分享参数包含正确 File');
+
+                shareCalls = 0; downloadCalls = 0;
+                r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: () => true,
+                    share: () => { shareCalls++; const e = new Error('cancel'); e.name = 'AbortError'; return Promise.reject(e); },
+                    download: () => { downloadCalls++; return true; },
+                    openWindow: () => { openCalls++; return {}; }
+                });
+                ok(r === 'cancelled' && shareCalls === 1 && downloadCalls === 0, '用户取消系统分享时静默返回且不触发下载');
+
+                shareCalls = 0; downloadCalls = 0;
+                r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: () => true,
+                    share: () => { shareCalls++; return Promise.reject(new Error('share failed')); },
+                    download: () => { downloadCalls++; return true; },
+                    openWindow: () => { openCalls++; return {}; }
+                });
+                ok(r === 'download' && shareCalls === 1 && downloadCalls === 1, '系统分享失败时回退到 Blob 下载');
+
+                shareCalls = 0; downloadCalls = 0;
+                r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: () => false,
+                    share: () => { shareCalls++; return Promise.resolve(); },
+                    download: () => { downloadCalls++; return true; },
+                    openWindow: () => { openCalls++; return {}; }
+                });
+                ok(r === 'download' && shareCalls === 0 && downloadCalls === 1, '不支持 Web Share 时直接走下载');
+
+                downloadCalls = 0; openCalls = 0; openArg = null;
+                r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: () => false,
+                    download: () => { downloadCalls++; return false; },
+                    openWindow: (u) => { openCalls++; openArg = u; return {}; }
+                });
+                ok(r === 'open' && downloadCalls === 1 && openCalls === 1 && openArg === shareInfo.blobUrl, '下载失败时新窗口打开 blob 图片');
+
+                r = await saveScreenshotToAlbum(shareInfo, {
+                    canShare: () => false,
+                    download: () => false,
+                    openWindow: () => null
+                });
+                ok(r === 'blocked', '新窗口被拦截时返回 blocked');
+
+                r = await saveScreenshotToAlbum(null, {});
+                ok(r === 'none', '空资源返回 none');
+            } catch (e) {
+                fail++;
+                lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+            }
+            lines.push('RESULT ' + (fail === 0 ? 'PASS ' : 'FAIL ') + pass + '/' + (pass + fail));
+            document.getElementById('out').textContent = lines.join('\n');
+        })();
+    </script>
+</body>
+
+</html>

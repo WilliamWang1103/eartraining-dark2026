@@ -2041,6 +2041,19 @@ const userManager = {
     }
 };
 
+// 统一的设备类型识别（安装引导、截图保存等处共用）
+// 说明：华为 / 鸿蒙机型 UA 可能包含 HUAWEI、HuaweiBrowser、HarmonyOS、OpenHarmony、ArkWeb、HMSCore 等标识
+function detectDeviceKind(ua) {
+    const s = String(ua || '');
+    const maxTouch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints) || 0;
+    const iPad = /iPad/.test(s) || (/Macintosh/.test(s) && maxTouch > 1);
+    if (/MicroMessenger|wxwork|WeCom|Lark|DingTalk|QQ\//i.test(s)) return 'wechat';
+    if (/iPhone|iPad|iPod/i.test(s) || iPad) return 'ios';
+    if (/HarmonyOS|OpenHarmony|ArkWeb|HuaweiBrowser|HMSCore|HUAWEI/i.test(s)) return 'huawei';
+    if (/Android/i.test(s)) return 'android';
+    return 'desktop';
+}
+
 // 添加到桌面 / 创建快捷方式引导
 const installGuideManager = {
     KEY: 'earTraining_installGuide_v1',
@@ -2094,13 +2107,7 @@ const installGuideManager = {
     },
 
     detectDeviceFromUA(ua) {
-        const s = String(ua || '');
-        const iPad = /iPad/.test(s) || (/Macintosh/.test(s) && navigator.maxTouchPoints > 1);
-        if (/MicroMessenger|wxwork|WeCom|Lark|DingTalk|QQ\//i.test(s)) return 'wechat';
-        if (/iPhone|iPad|iPod/i.test(s) || iPad) return 'ios';
-        if (/HarmonyOS|HuaweiBrowser|HUAWEI/i.test(s)) return 'huawei';
-        if (/Android/i.test(s)) return 'android';
-        return 'desktop';
+        return detectDeviceKind(ua);
     },
 
     detectDevice() {
@@ -13508,6 +13515,201 @@ function initIntervalPiano() {
 // 失败时回退到 html2canvas。两者均从本地 lib/ 加载，不依赖外部 CDN。
 let isScreenshotting = false; // 防止重复截屏
 
+// 当前导出图片资源信息（Blob / Blob URL / File）
+let currentScreenshotInfo = null;
+
+// dataURL（data:image/png;base64,....）转 Blob
+function dataURLToBlob(dataUrl) {
+    try {
+        if (typeof dataUrl !== 'string') return null;
+        const parts = dataUrl.split(',');
+        if (parts.length < 2) return null;
+        const mimeMatch = /^data:([^;,]+)/i.exec(parts[0]);
+        const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+        const isBase64 = /;base64/i.test(parts[0]);
+        const raw = isBase64 ? atob(parts[1]) : decodeURIComponent(parts[1]);
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        return new Blob([bytes], { type: mime });
+    } catch (e) {
+        console.warn('dataURLToBlob 失败:', e);
+        return null;
+    }
+}
+
+// 准备导出图片资源：生成 Blob / Blob URL / File，并释放上一次的 Blob URL
+// 说明：超长 base64 data URL 在华为 / 鸿蒙浏览器长按保存时容易失败，Blob URL 是真实资源地址、兼容性更好
+function createScreenshotResource(dataUrl, fileName) {
+    const blob = dataURLToBlob(dataUrl);
+    let blobUrl = '';
+    if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        if (currentScreenshotInfo && currentScreenshotInfo.blobUrl) {
+            try { URL.revokeObjectURL(currentScreenshotInfo.blobUrl); } catch (e) { }
+        }
+        try { blobUrl = URL.createObjectURL(blob); } catch (e) { blobUrl = ''; }
+    }
+    let file = null;
+    try {
+        if (blob && typeof File === 'function') file = new File([blob], fileName, { type: blob.type || 'image/png' });
+    } catch (e) { file = null; }
+    const info = { dataUrl, blob, blobUrl, file, fileName };
+    currentScreenshotInfo = info;
+    return info;
+}
+
+// 触发文件下载：优先 Blob URL，其次 data URL
+function triggerScreenshotDownload(info) {
+    if (!info) return false;
+    const href = info.blobUrl || info.dataUrl;
+    if (!href) return false;
+    try {
+        const link = document.createElement('a');
+        link.download = info.fileName;
+        link.href = href;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        return true;
+    } catch (e) {
+        console.warn('下载图片失败:', e);
+        return false;
+    }
+}
+
+// 保存到相册（华为 / 鸿蒙优先）：系统分享面板 -> Blob 下载 -> 新窗口打开后长按保存
+// 返回 Promise，结果为 'share' | 'cancelled' | 'download' | 'open' | 'blocked' | 'failed' | 'none'
+function saveScreenshotToAlbum(info, options) {
+    const opts = options || {};
+    const share = opts.share || (typeof navigator !== 'undefined' ? navigator.share : null);
+    const canShare = opts.canShare || (typeof navigator !== 'undefined' ? navigator.canShare : null);
+    const openWindow = opts.openWindow || ((url) => window.open(url, '_blank'));
+    const download = opts.download || (() => triggerScreenshotDownload(info));
+    if (!info) return Promise.resolve('none');
+
+    function fallbackSave() {
+        // 2) Blob URL 下载（比 data URL 下载更可靠）
+        if (download()) return 'download';
+        // 3) 新窗口打开图片：独立资源页没有全局 user-select: none 影响，可长按保存到相册
+        if (info.blobUrl || info.dataUrl) {
+            try {
+                const win = openWindow(info.blobUrl || info.dataUrl);
+                return win === null ? 'blocked' : 'open';
+            } catch (e) {
+                return 'failed';
+            }
+        }
+        return 'failed';
+    }
+
+    // 1) 系统分享面板（可选“保存到图库 / 保存到文件”），需要安全上下文且由用户点击触发
+    if (info.file && typeof share === 'function') {
+        let shareSupported = true;
+        try {
+            if (typeof canShare === 'function') shareSupported = !!canShare.call(navigator, { files: [info.file] });
+        } catch (e) {
+            shareSupported = false;
+        }
+        if (shareSupported) {
+            try {
+                const result = share.call(navigator, { files: [info.file], title: info.fileName });
+                return Promise.resolve(result).then(() => 'share').catch((err) => {
+                    if (err && err.name === 'AbortError') return 'cancelled';
+                    return fallbackSave();
+                });
+            } catch (e) {
+                return Promise.resolve(fallbackSave());
+            }
+        }
+    }
+    return Promise.resolve(fallbackSave());
+}
+
+// 渲染导出图片预览弹窗：按设备给出保存入口与提示
+function renderScreenshotPreview(dataUrl, fileName, options) {
+    const opts = options || {};
+    const device = opts.device || detectDeviceKind(typeof navigator !== 'undefined' ? navigator.userAgent : '');
+    const showSaveAlbum = device === 'huawei' || device === 'android' || device === 'ios';
+    const info = createScreenshotResource(dataUrl, fileName);
+    const modal = document.getElementById('screenshot-modal');
+    const img = document.getElementById('screenshot-preview-img');
+    const downloadBtn = document.getElementById('screenshot-download-btn');
+    const saveAlbumBtn = document.getElementById('screenshot-save-album-btn');
+    const openBtn = document.getElementById('screenshot-open-btn');
+    const hint = document.getElementById('screenshot-hint');
+
+    if (modal && img) {
+        // 使用 Blob URL 作为预览源，兼容华为 / 鸿蒙浏览器长按保存
+        img.src = info.blobUrl || dataUrl;
+        modal.style.display = 'flex';
+    }
+
+    if (hint) {
+        if (device === 'huawei') {
+            hint.innerHTML = '📱 华为 / 鸿蒙：点击「保存到相册」，在系统面板选择「保存到图库 / 保存到文件」<br>也可以长按图片保存；若无效，请点击「新窗口打开」后长按保存，或点「下载图片」';
+        } else if (showSaveAlbum || device === 'wechat') {
+            hint.innerHTML = '📱 手机：长按图片，选择「保存到相册」<br>💻 电脑：点击下方「下载图片」';
+        } else {
+            hint.innerHTML = '💻 电脑：点击下方「下载图片」';
+        }
+    }
+
+    if (saveAlbumBtn) {
+        if (showSaveAlbum) {
+            saveAlbumBtn.style.display = '';
+            saveAlbumBtn.onclick = () => {
+                Promise.resolve(saveScreenshotToAlbum(info, opts)).then(result => {
+                    if (!hint) return;
+                    if (result === 'open') {
+                        hint.innerHTML = '已在新窗口打开图片，请长按图片选择「保存到相册」';
+                    } else if (result === 'blocked') {
+                        hint.innerHTML = '浏览器拦截了新窗口，请长按图片保存，或点击「下载图片」';
+                    } else if (result === 'download') {
+                        hint.innerHTML = '已开始下载，可在浏览器「下载管理」中查看；若未进入相册，请长按图片或新窗口打开后长按保存';
+                    }
+                });
+            };
+        } else {
+            saveAlbumBtn.style.display = 'none';
+            saveAlbumBtn.onclick = null;
+        }
+    }
+
+    if (openBtn) {
+        if (device === 'huawei') {
+            // 新窗口打开图片：独立资源页没有全局 user-select: none 影响，可长按保存到相册
+            openBtn.style.display = '';
+            openBtn.onclick = () => {
+                const url = info.blobUrl || dataUrl;
+                let win = null;
+                try { win = window.open(url, '_blank'); } catch (e) { win = null; }
+                if (hint) {
+                    hint.innerHTML = win
+                        ? '已在新窗口打开图片，请长按图片选择「保存到相册」'
+                        : '浏览器拦截了新窗口，请长按图片保存，或点击「下载图片」';
+                }
+            };
+        } else {
+            openBtn.style.display = 'none';
+            openBtn.onclick = null;
+        }
+    }
+
+    if (downloadBtn) {
+        downloadBtn.onclick = () => {
+            if (!triggerScreenshotDownload(info)) {
+                const link = document.createElement('a');
+                link.download = fileName;
+                link.href = dataUrl;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }
+        };
+    }
+
+    return info;
+}
+
 // 通用导出：把指定 DOM 元素渲染为 PNG 图片，弹出预览供长按保存 / 下载
 function captureElementAsImage(elementSelector, fileNamePrefix, onSuccess, onError) {
     if (isScreenshotting) {
@@ -13563,35 +13765,15 @@ function captureElementAsImage(elementSelector, fileNamePrefix, onSuccess, onErr
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const fileName = `${fileNamePrefix}_${timestamp}.png`;
 
-    // 展示预览弹窗：手机可长按图片“保存到相册”，桌面可点“下载图片”
+    // 展示预览弹窗：手机可长按图片或点“保存到相册”，桌面可点“下载图片”
     const showPreview = (dataUrl) => {
         restoreStyles();
         const modal = document.getElementById('screenshot-modal');
-        const img = document.getElementById('screenshot-preview-img');
-        const downloadBtn = document.getElementById('screenshot-download-btn');
-
-        if (modal && img) {
-            img.src = dataUrl;
-            modal.style.display = 'flex';
-
-            if (downloadBtn) {
-                downloadBtn.onclick = () => {
-                    const link = document.createElement('a');
-                    link.download = fileName;
-                    link.href = dataUrl;
-                    document.body.appendChild(link);
-                    link.click();
-                    document.body.removeChild(link);
-                };
-            }
+        if (modal) {
+            renderScreenshotPreview(dataUrl, fileName);
         } else {
             // 兜底：预览弹窗不存在时，直接触发下载
-            const link = document.createElement('a');
-            link.download = fileName;
-            link.href = dataUrl;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            triggerScreenshotDownload(createScreenshotResource(dataUrl, fileName));
         }
 
         console.log('图片生成成功！');

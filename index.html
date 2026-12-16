@@ -40,7 +40,7 @@
         })();
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-    <link rel="stylesheet" href="styles.css?v=20261215c">
+    <link rel="stylesheet" href="styles.css?v=20261216a">
 
 </head>
 
@@ -1811,10 +1811,12 @@
                 </div>
                 <div class="modal-body" style="text-align: center;">
                     <img id="screenshot-preview-img" class="screenshot-preview-img" alt="导出结果" />
-                    <p class="screenshot-hint">📱 手机：长按图片，选择「保存到相册」<br>💻 电脑：点击下方「下载图片」</p>
+                    <p class="screenshot-hint" id="screenshot-hint">📱 手机：长按图片，选择「保存到相册」<br>💻 电脑：点击下方「下载图片」</p>
                 </div>
                 <div class="modal-footer">
                     <button class="modal-btn secondary" onclick="closeModal('screenshot-modal')">关闭</button>
+                    <button class="modal-btn primary" id="screenshot-save-album-btn" style="display: none;">保存到相册</button>
+                    <button class="modal-btn secondary" id="screenshot-open-btn" style="display: none;">新窗口打开</button>
                     <button class="modal-btn primary" id="screenshot-download-btn">下载图片</button>
                 </div>
             </div>
@@ -2154,9 +2156,9 @@
         </div>
 
         <!-- 所有 JavaScript 逻辑已移至 app.js -->
-        <script src="app.js?v=20261215c"></script>
+        <script src="app.js?v=20261216a"></script>
         <!-- 综合考试 · 作业模块（依赖 app.js 的公共组件与 MusicXmlCore） -->
-        <script src="homework.js?v=20261215c"></script>
+        <script src="homework.js?v=20261216a"></script>
     </div>
 
     <script>
