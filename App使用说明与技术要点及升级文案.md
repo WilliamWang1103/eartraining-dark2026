@@ -244,7 +244,7 @@
 - `tests/honor-system-test.html`：荣誉卡等级、累计/本级 XP 显示、用户名严格区分、相似姓名 XP 隔离、两条 XP 建议、满级边界、用户切换隔离、任课教师满级与系统头像生成（20 条断言）。
 - `tests/study-plan-test.html`：周计划生成、每日安排包含今天、重点模块联动、计划荣誉建议、教师密码默认/修改（12 条断言）。
 - `tests/install-guide-test.html`：首次/新设备添加到桌面引导、设备识别与“下次不再显示”持久化（11 条断言）。
-- `tests/huawei-save-test.html`：华为 / 鸿蒙设备识别、Service Worker 虚拟图片地址、保存到相册 / 长按保存大图按钮与提示、Web Share → 全屏长按层 → 下载优先级、预览图长按样式恢复（45 条断言）。
+- `tests/huawei-save-test.html`：华为 / 鸿蒙设备识别、Service Worker 虚拟图片地址及可用性校验、保存到相册 / 长按保存大图按钮与提示、Web Share → 全屏长按层 → 下载优先级、预览图长按样式恢复（47 条断言）。
 - `tests/huawei-diagnose.html`：华为 / 鸿蒙真机诊断页（UA、SW、navigator.share 能力；data / blob / 虚拟 URL 的长按、下载、新窗口与系统分享逐项测试），供学生截图反馈。
 
 问题反馈、原因、修复与可复用 FAQ 见根目录 `问题反馈与处理记录.md`，可作为知识库和维护记录使用；软著申请仍需以源代码和正式软件说明书为核心材料。

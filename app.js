@@ -13581,7 +13581,15 @@ function createServiceWorkerImageUrl(blob, fileName) {
             : Promise.resolve();
         return clearOld
             .then(() => cache.put(href, new Response(blob, { headers: { 'Content-Type': blob.type || 'image/png' } })))
-            .then(() => href)
+            .then(() => {
+                // 校验 SW 确实能提供该地址（避免旧版 SW 尚未更新时误用导致图片 404）
+                if (typeof fetch !== 'function') return '';
+                return fetch(href).then(resp => {
+                    if (!resp || !resp.ok) return '';
+                    const ct = resp.headers ? (resp.headers.get('Content-Type') || '') : '';
+                    return ct.indexOf('image/') === 0 ? href : '';
+                }).catch(() => '');
+            })
             .catch(() => '');
     }).catch(() => '');
 }

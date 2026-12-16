@@ -91,15 +91,31 @@
                 };
                 Object.defineProperty(window, 'caches', { value: { open: (name) => { openedCacheName = name; return Promise.resolve(fakeCache); } }, configurable: true });
                 Object.defineProperty(navigator, 'serviceWorker', { value: { controller: {} }, configurable: true });
+                let fetchCalls = 0;
+                let fetchMode = 'image';
+                Object.defineProperty(window, 'fetch', {
+                    value: (url) => {
+                        fetchCalls++;
+                        if (fetchMode === 'notfound') return Promise.resolve(new Response('', { status: 404 }));
+                        return Promise.resolve(new Response(blob, { status: 200, headers: { 'Content-Type': 'image/png' } }));
+                    },
+                    configurable: true
+                });
                 const vUrl = await createServiceWorkerImageUrl(blob, '华为测试.png');
                 ok(vUrl.indexOf('/__screenshot/') !== -1 && vUrl.indexOf('blob:') === -1, 'SW 接管时返回虚拟图片地址（非 blob:）');
                 ok(openedCacheName === SCREENSHOT_SW_CACHE && stored[vUrl] instanceof Response, '截图 Blob 写入临时截图缓存');
+                ok(fetchCalls >= 1, '生成虚拟地址时校验 SW 实际可提供图片');
+                fetchMode = 'notfound';
+                const badUrl = await createServiceWorkerImageUrl(blob, '旧SW测试.png');
+                ok(badUrl === '', 'SW 无法提供图片（如旧版 SW 未更新）时返回空地址走回退');
+                fetchMode = 'image';
                 const prepInfo = createScreenshotResource(dataUrl, '准备测试.png');
                 const prepUrl = await prepareScreenshotVirtualUrl(prepInfo, { device: 'huawei' });
                 ok(prepUrl === prepInfo.virtualUrl && prepUrl.indexOf('/__screenshot/') !== -1, '华为设备准备虚拟地址并写回资源信息');
                 const androidInfo = createScreenshotResource(dataUrl, '安卓测试.png');
                 const androidUrl = await prepareScreenshotVirtualUrl(androidInfo, { device: 'android' });
                 ok(androidUrl === '' && androidInfo.virtualUrl === '', '非华为设备不创建虚拟地址');
+                try { delete window.fetch; } catch (e) { }
                 try { delete window.caches; } catch (e) { }
                 try { delete navigator.serviceWorker; } catch (e) { }
 
