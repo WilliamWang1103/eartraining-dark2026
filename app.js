@@ -1967,6 +1967,7 @@ const userManager = {
             else localStorage.removeItem('teacherModeEnabled');
         } catch (e) { }
         updateCopyrightSchoolLabel();
+        updateTeacherHomeButton();
         this.showSaveStatus(role === 'teacher' ? '任课教师信息已保存 · 荣誉卡自动满级' : '信息已保存', 'success');
         setTimeout(() => { this.hideSaveStatus(); }, 700);
         // 切换用户后，荣誉形象按新用户重新加载；同一用户只刷新，不丢形象。
@@ -2003,6 +2004,7 @@ const userManager = {
                 const role = userInfo.role || (userInfo.majorClass === '任课教师' ? 'teacher' : 'student');
                 this.syncRoleForm(role);
                 updateCopyrightSchoolLabel();
+                updateTeacherHomeButton();
                 this.showSaveStatus('已加载保存的用户信息', 'success');
                 setTimeout(() => this.hideSaveStatus(), 2000);
             } catch (e) { console.error('加载用户信息失败:', e); }
@@ -2020,6 +2022,7 @@ const userManager = {
             if (el) { el.value = ''; el.readOnly = false; }
         });
         this.syncRoleForm('student');
+        updateTeacherHomeButton();
         const userInfo = { school: '', majorClass: '', name: '', teacher: '', role: 'student', saved: false };
         chordAppState.userInfo = { ...userInfo };
         singleAppState.userInfo = { ...userInfo };
@@ -20878,3 +20881,15 @@ function renderExamLeaderboard() {
 if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { init(); }); } else { init(); }
 
 // 后续：其余模块（音程/单音/节奏/旋律）定义与实现保留在此文件（已提取）
+
+
+// 王向辉老师：返回个人主页入口（仅任课教师 + 姓名/指导教师均为「王向辉」时显示）
+function updateTeacherHomeButton() {
+    const btn = document.getElementById('teacher-home-btn');
+    if (btn === null || btn === undefined) return;
+    const ui = (typeof getSavedUserInfo === 'function' ? getSavedUserInfo() : null) || {};
+    const isTeacher = ui.role === 'teacher' || ui.majorClass === '任课教师';
+    const show = isTeacher && String(ui.name || '').trim() === '王向辉' && String(ui.teacher || '').trim() === '王向辉';
+    btn.style.display = show ? 'inline-flex' : 'none';
+    btn.onclick = function () { window.open('https://williamwang1103.github.io/home.html', '_blank'); };
+}
