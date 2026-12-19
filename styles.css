@@ -6744,6 +6744,25 @@ select.form-input {
     margin-top: 6px;
 }
 
+/* 作业答题输入区浮动面板：旋律（快捷记写条 + 钢琴）/ 节奏（节奏型按钮）
+   粘在可视区底部，向上滑动五线谱时保持不动，其他内容在其下层滚动 */
+.hw-float-input {
+    position: sticky;
+    bottom: 0;
+    z-index: 200;
+    margin: 8px -6px 0;
+    padding: 8px 6px 10px;
+    background: linear-gradient(180deg, rgba(10, 20, 30, 0) 0%, rgba(5, 16, 22, 0.96) 18px, #050f16 100%);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* 快捷记写条进入浮动面板后，取消其自身 sticky 顶部定位，避免双重定位冲突 */
+.hw-float-input .qe-bar {
+    position: static;
+    top: auto;
+}
+
+
 .hw-piano-head {
     font-size: 0.74rem;
     color: rgba(255, 255, 255, 0.55);

@@ -8421,6 +8421,7 @@ function buildMelodyVexNotes(notes, key) {
     const VF = Vex.Flow;
     const vfNotes = [];
     const beams = [];
+    const beamGroups = [];
     const tuplets = [];
     let totalBeats = 0;
     const keyAccMap = keySignatureAccidentalMap(key || 'C');
@@ -8431,13 +8432,16 @@ function buildMelodyVexNotes(notes, key) {
         const isGhost = !!n.ghost;
         const baseDur = isTriplet ? '8' : String(n.duration).replace('.', '');
         const dots = n.dots || (String(n.duration).includes('.') ? 1 : 0);
+        const noteBeats = getNoteBeatsForDuration(n.duration, dots);
+        const startBeat = totalBeats;
+        const beatNum = Math.floor(startBeat + 0.001);
         let dur = baseDur;
         if (dots && !isTriplet) dur += 'd';
         if (isRest) dur += 'r';
         if (isGhost) {
             const ghost = new VF.GhostNote({ duration: dur });
-            totalBeats += getNoteBeatsForDuration(n.duration, dots);
-            return { vfNote: ghost, baseDur, isTriplet: false, isRest: true, isGhost: true };
+            totalBeats += noteBeats;
+            return { vfNote: ghost, baseDur, isTriplet: false, isRest: true, isGhost: true, startBeat, beatNum };
         }
         const vfNote = new VF.StaveNote({ keys: isRest ? ['b/4'] : [pitchToVexKey(n.pitch)], duration: dur });
         if (!isRest) {
@@ -8445,34 +8449,45 @@ function buildMelodyVexNotes(notes, key) {
             if (acc) vfNote.addAccidental(0, new VF.Accidental(acc));
         }
         if (dots && !isTriplet) vfNote.addDot(0);
-        totalBeats += getNoteBeatsForDuration(n.duration, dots);
-        return { vfNote, baseDur, isTriplet, isRest };
+        totalBeats += noteBeats;
+        return { vfNote, baseDur, isTriplet, isRest, startBeat, beatNum };
     });
 
     // 三连音分组（每 3 个连续三连音一个 Tuplet）
     let tripRun = [];
     const flushTriplet = () => {
-        if (tripRun.length === 3) tuplets.push(new VF.Tuplet(tripRun, { num_notes: 3, notes_occupied: 2, ratioed: false }));
+        if (tripRun.length === 3) {
+            tuplets.push(new VF.Tuplet(tripRun, { num_notes: 3, notes_occupied: 2, ratioed: false }));
+            beams.push(...VF.Beam.generateBeams(tripRun, { stem_direction: VF.Stem.UP }));
+            beamGroups.push(tripRun.slice());
+        }
         tripRun = [];
     };
     created.forEach(it => { if (it.isTriplet) tripRun.push(it.vfNote); else flushTriplet(); });
     flushTriplet();
 
-    // 符杠：连续八分/十六分音符（三连音不参与）
+    // 符杠：连续八分/十六分音符（三连音独立成组，不参与）
     let beamRun = [];
+    let beamRunBeatNum = null;
     const flushBeam = () => {
-        if (beamRun.length > 1) beams.push(...VF.Beam.generateBeams(beamRun, { stem_direction: VF.Stem.UP }));
+        if (beamRun.length > 1) {
+            beams.push(...VF.Beam.generateBeams(beamRun, { stem_direction: VF.Stem.UP }));
+            beamGroups.push(beamRun.slice());
+        }
         beamRun = [];
+        beamRunBeatNum = null;
     };
     created.forEach(it => {
-        const beamable = !it.isRest && !it.isTriplet && (it.baseDur === '8' || it.baseDur === '16');
-        if (beamable) beamRun.push(it.vfNote);
-        else flushBeam();
+        const beamable = !it.isRest && !it.isGhost && !it.isTriplet && (it.baseDur === '8' || it.baseDur === '16');
+        if (!beamable) { flushBeam(); return; }
+        if (beamRun.length > 0 && beamRunBeatNum !== it.beatNum) flushBeam();
+        if (beamRun.length === 0) beamRunBeatNum = it.beatNum;
+        beamRun.push(it.vfNote);
     });
     flushBeam();
 
     created.forEach(it => vfNotes.push(it.vfNote));
-    return { notes: vfNotes, beams, tuplets, totalBeats: Math.round(totalBeats * 1000) / 1000 };
+    return { notes: vfNotes, beams, beamGroups, tuplets, totalBeats: Math.round(totalBeats * 1000) / 1000 };
 }
 
 // 用 VexFlow 渲染旋律五线谱（谱号 + 拍号 + 调号 + 按小节分段 + 小节线）

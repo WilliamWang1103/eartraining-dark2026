@@ -2401,7 +2401,7 @@
         });
         html += '</div>';
 
-        html += '<div class="hw-pattern-group"><div class="hw-pattern-title">1 拍节奏型</div><div class="hw-pattern-buttons">';
+        html += '<div class="hw-float-input"><div class="hw-pattern-group"><div class="hw-pattern-title">1 拍节奏型</div><div class="hw-pattern-buttons">';
         list1.filter(p => getRhythmMap(p)).forEach(p => {
             html += '<button class="hw-pattern-btn" onclick="HomeworkApp.rhythmInsert(\'' + esc(p) + '\')">' + esc(p) + '</button>';
         });
@@ -2417,7 +2417,7 @@
         Object.keys(HW_RHYTHM_EXTRA).forEach(p => {
             html += '<button class="hw-pattern-btn' + (HW_RHYTHM_EXTRA[p][0].rest ? ' hw-rest-btn' : '') + '" onclick="HomeworkApp.rhythmInsert(\'' + esc(p) + '\')">' + esc(p) + '</button>';
         });
-        html += '</div></div>';
+        html += '</div></div></div>';
 
         html += '<div class="hw-inline-actions">'
             + '<button class="btn" onclick="HomeworkApp.rhythmUndo()">↩ 撤销上一个</button>'
@@ -2553,7 +2553,7 @@
                 : '<span class="hw-note-chip">' + (i + 1) + '. ' + MC.midiName(n.midi) + ' <em>' + durLabel(n.durBeats) + '</em></span>').join('')
             : '<span class="hw-empty-inline">尚未输入音符</span>') + '</div>';
 
-        html += '<div class="qe-bar" id="hw-quick-entry">'
+        html += '<div class="hw-float-input"><div class="qe-bar" id="hw-quick-entry">'
             + '<div class="qe-row"><span class="qe-label">音名</span>'
             + ['C', 'D', 'E', 'F', 'G', 'A', 'B'].map(l =>
                 '<button class="qe-btn qe-note" onclick="HomeworkApp.melodyQuickNote(\'' + l + '\')">' + l + '</button>').join('')
@@ -2573,7 +2573,7 @@
             + '</div>'
             + '<div class="qe-hint">点音名直接加音；键盘 A S D F G H J · 1-4 时值 · . 附点 · T 三连 · R 休止 · #/B 升降 · ←→ 八度 · Backspace 删除</div>'
             + '</div>';
-        html += '<div class="hw-piano-head">点击钢琴键追加音符（当前时值：' + esc(state.melodyDurLabel) + '）</div><div id="hw-piano"></div>';
+        html += '<div class="hw-piano-head">点击钢琴键追加音符（当前时值：' + esc(state.melodyDurLabel) + '）</div><div id="hw-piano"></div></div>';
         html += '<div class="hw-inline-actions">'
             + '<button class="btn" onclick="HomeworkApp.melodyUndo()">↩ 撤销最后一个</button>'
             + '<button class="btn" onclick="HomeworkApp.melodyClear()">清空本题</button>'

@@ -1,7 +1,7 @@
 // 听音 App PWA Service Worker
 // 说明：本阶段只用于“添加到桌面”的安装条件与基础离线兜底。
 // 题库 homework-bank.json 不缓存，始终走网络，避免题库更新被旧缓存挡住。
-const CACHE_NAME = 'ear-training-shell-v20261216-2';
+const CACHE_NAME = 'ear-training-shell-v20261216-3';
 // 导出截图的临时虚拟图片缓存：页面把截图 Blob 写入该缓存，SW 通过 /__screenshot/ 地址提供图片
 // 目的：华为 / 鸿蒙浏览器不支持把 blob: URL 交给下载器或新窗口，同源 https 图片地址可正常长按保存 / 下载
 const SCREENSHOT_CACHE = 'ear-training-screenshot-v1';

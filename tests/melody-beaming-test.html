@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>melody-beaming-test</title>
+</head>
+<body>
+<pre id="out" style="white-space:pre-wrap;font:13px/1.5 Menlo,monospace;"></pre>
+<script src="../lib/vexflow-min.js"></script>
+<script src="../lib/musicxml-core.js"></script>
+<script src="../app.js"></script>
+<script>
+(function () {
+    const lines = [];
+    let pass = 0, fail = 0;
+    function ok(cond, msg) {
+        if (cond) { pass++; lines.push('PASS ' + msg); }
+        else { fail++; lines.push('FAIL ' + msg); }
+    }
+    function n(dur, dots) { return { pitch: 'C4', duration: dur, dots: dots || 0, rest: false }; }
+    function beamSizes(notes) {
+        const built = buildMelodyVexNotes(notes, 'C');
+        return (built.beamGroups || []).map(function (g) { return g.length; });
+    }
+    function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+    try {
+        ok(typeof buildMelodyVexNotes === 'function', 'buildMelodyVexNotes 已加载');
+
+        const trip = buildMelodyVexNotes([n('triplet'), n('triplet'), n('triplet')], 'C');
+        ok(trip.tuplets.length === 1, '三连音生成 1 个 Tuplet');
+        ok(same((trip.beamGroups || []).map(function (g) { return g.length; }), [3]), '三连音 3 个八分符尾相连');
+        ok(same(beamSizes([n('8'), n('q'), n('8'), n('8'), n('8')]), [2]), '八分大切分 + 2个八分：仅后两个八分相连');
+        ok(same(beamSizes([n('8'), n('q'), n('8')]), []), '八分大切分：八分各自单独符尾');
+        ok(same(beamSizes([n('8'), n('8')]), [2]), '同拍两个八分相连');
+        ok(same(beamSizes([n('16'), n('16'), n('16'), n('16')]), [4]), '4 个十六分相连');
+    } catch (e) {
+        fail++;
+        lines.push('EXCEPTION ' + (e && e.stack ? e.stack : e));
+    }
+    lines.push('RESULT ' + (fail ? ('FAIL ' + fail + '/' + (pass + fail)) : ('PASS ' + pass + '/' + (pass + fail))));
+    document.getElementById('out').textContent = lines.join(String.fromCharCode(10));
+    document.title = fail ? 'FAIL' : 'PASS';
+})();
+</script>
+</body>
+</html>
